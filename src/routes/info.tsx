@@ -79,7 +79,7 @@ export type HighriseUserProfile = {
   username: string;
   bio: string;
   joinedAt: string | null;
-  lastOnlineIn: string | null;
+  lastOnlineIn: string | number | null;
   numFollowers: number;
   numFollowing: number;
   numFriends: number;
@@ -319,7 +319,9 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
         username: profile.username,
         bio: profile.bio || "",
         joinedAt: apiUser.joined_at || profile.joined_at || null,
-        lastOnlineIn: apiUser.last_online_in || profile.last_online_in || null,
+        lastOnlineIn: profile.last_online_in !== undefined && profile.last_online_in !== null
+          ? profile.last_online_in
+          : (apiUser.last_online_in || null),
         numFollowers: profile.num_followers ?? apiUser.num_followers ?? 0,
         numFollowing: profile.num_following ?? apiUser.num_following ?? 0,
         numFriends: profile.num_friends ?? apiUser.num_friends ?? 0,
@@ -383,27 +385,71 @@ function calculateAccountAge(joinedAt: string | null | undefined): string {
   }
 }
 
-function formatRelativeTime(dateString: string | null | undefined): { text: string; isRecent: boolean } {
-  if (!dateString) return { text: "Unknown", isRecent: false };
-  try {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    if (diffMs < 0) return { text: "Online now", isRecent: true };
-    const diffMins = Math.floor(diffMs / (1000 * 60));
-    if (diffMins <= 15) return { text: "Online now", isRecent: true };
-    if (diffMins < 60) return { text: `Active ${diffMins}m ago`, isRecent: true };
-    const diffHours = Math.floor(diffMins / 60);
-    if (diffHours < 24) return { text: `Active ${diffHours}h ago`, isRecent: false };
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays < 30) return { text: `Active ${diffDays}d ago`, isRecent: false };
-    const diffMonths = Math.floor(diffDays / 30);
-    if (diffMonths < 12) return { text: `Active ${diffMonths}mo ago`, isRecent: false };
-    const diffYears = Math.floor(diffDays / 365);
-    return { text: `Active ${diffYears}y ago`, isRecent: false };
-  } catch {
-    return { text: dateString, isRecent: false };
+function parseHighriseLastOnline(
+  value: string | number | null | undefined,
+  hasActiveRoom: boolean = false
+): { text: string; isOnline: boolean } {
+  if (hasActiveRoom) {
+    return { text: "Online (in room)", isOnline: true };
   }
+
+  if (value === null || value === undefined) {
+    return { text: "Offline", isOnline: false };
+  }
+
+  // Case 1: Relative seconds as used by Highrise official web (0 = now, -60 = 1m ago)
+  if (typeof value === "number") {
+    // Highrise rule: if within 300 seconds (5 mins), user is Online
+    if (value >= -300) {
+      return { text: "Online now", isOnline: true };
+    }
+    const absSecs = Math.abs(value);
+    const mins = Math.floor(absSecs / 60);
+    const hours = Math.floor(mins / 60);
+    const days = Math.floor(hours / 24);
+
+    if (mins < 60) {
+      return { text: `Active ${mins}m ago`, isOnline: false };
+    } else if (hours < 24) {
+      return { text: `Active ${hours}h ago`, isOnline: false };
+    } else {
+      return { text: `Active ${days}d ago`, isOnline: false };
+    }
+  }
+
+  // Case 2: ISO Date string or numeric string
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (/^-?\d+$/.test(trimmed)) {
+      return parseHighriseLastOnline(parseInt(trimmed, 10), hasActiveRoom);
+    }
+
+    try {
+      const date = new Date(trimmed);
+      if (isNaN(date.getTime())) return { text: "Offline", isOnline: false };
+      const now = new Date();
+      const diffSecs = Math.floor((now.getTime() - date.getTime()) / 1000);
+
+      if (diffSecs <= 300) {
+        return { text: "Online now", isOnline: true };
+      }
+      const mins = Math.floor(diffSecs / 60);
+      const hours = Math.floor(mins / 60);
+      const days = Math.floor(hours / 24);
+
+      if (mins < 60) {
+        return { text: `Active ${mins}m ago`, isOnline: false };
+      } else if (hours < 24) {
+        return { text: `Active ${hours}h ago`, isOnline: false };
+      } else {
+        return { text: `Active ${days}d ago`, isOnline: false };
+      }
+    } catch {
+      return { text: "Offline", isOnline: false };
+    }
+  }
+
+  return { text: "Offline", isOnline: false };
 }
 
 function InfoPage() {
@@ -448,7 +494,9 @@ function InfoPage() {
   };
 
   const accountAge = profile ? calculateAccountAge(profile.joinedAt) : "";
-  const onlineStatus = profile ? formatRelativeTime(profile.lastOnlineIn) : null;
+  const onlineStatus = profile
+    ? parseHighriseLastOnline(profile.lastOnlineIn, Boolean(profile.activeRoom))
+    : null;
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-10">
@@ -593,10 +641,14 @@ function InfoPage() {
 
                     {/* Online status indicator badge */}
                     {onlineStatus && (
-                      <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-background/90 px-2 py-0.5 text-[10px] font-medium border shadow-xs">
+                      <div className={`absolute top-2 left-2 flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border shadow-xs ${
+                        onlineStatus.isOnline
+                          ? "bg-emerald-600 text-white border-emerald-500"
+                          : "bg-background/90 text-muted-foreground border-border"
+                      }`}>
                         <span
                           className={`h-2 w-2 rounded-full ${
-                            onlineStatus.isRecent ? "bg-emerald-500 animate-pulse" : "bg-zinc-400"
+                            onlineStatus.isOnline ? "bg-white animate-pulse" : "bg-zinc-400"
                           }`}
                         />
                         <span>{onlineStatus.text}</span>
@@ -626,10 +678,24 @@ function InfoPage() {
                       </Badge>
                     )}
 
-                    {profile.voiceEnabled && (
-                      <Badge variant="secondary" className="gap-1 text-xs bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20">
+                    {/* Voice Chat (+18 Age Verification) */}
+                    {profile.voiceEnabled ? (
+                      <Badge
+                        variant="secondary"
+                        className="gap-1.5 text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-medium"
+                        title="Voice Chat Enabled (Age Verified 18+)"
+                      >
                         <Mic className="h-3 w-3" />
-                        Voice Chat
+                        <span>Voice (+18 Verified)</span>
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant="outline"
+                        className="gap-1.5 text-xs text-muted-foreground/70 border-dashed"
+                        title="Voice Chat Disabled (Not Age Verified / Under 18)"
+                      >
+                        <MicOff className="h-3 w-3" />
+                        <span>No Voice (Not 18+)</span>
                       </Badge>
                     )}
 
@@ -702,29 +768,44 @@ function InfoPage() {
 
                   {/* Discord ID Banner if connected */}
                   {profile.discordId && (
-                    <div className="flex items-center justify-between rounded-lg border border-[#5865F2]/30 bg-[#5865F2]/10 px-3 py-2 text-xs text-foreground">
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 rounded-lg border border-[#5865F2]/30 bg-[#5865F2]/10 px-3.5 py-2.5 text-xs text-foreground">
                       <div className="flex items-center gap-2 font-medium">
-                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#5865F2] text-white text-[10px] font-bold">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#5865F2] text-white text-xs font-bold shadow-xs">
                           D
                         </span>
-                        <span>Discord ID: <span className="font-mono">{profile.discordId}</span></span>
+                        <span>
+                          Discord ID: <span className="font-mono font-bold text-foreground">{profile.discordId}</span>
+                        </span>
                       </div>
-                      <button
-                        onClick={() => copyToClipboard(profile.discordId!, "discord-id")}
-                        className="inline-flex items-center gap-1 rounded border border-[#5865F2]/30 bg-background/80 px-2 py-0.5 text-xs font-medium hover:bg-background"
-                      >
-                        {copiedId === "discord-id" ? (
-                          <>
-                            <Check className="h-3 w-3 text-green-500" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3 w-3" />
-                            <span>Copy Discord ID</span>
-                          </>
-                        )}
-                      </button>
+                      <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                        <button
+                          onClick={() => copyToClipboard(profile.discordId!, "discord-id")}
+                          className="inline-flex items-center gap-1 rounded border border-[#5865F2]/30 bg-background/80 px-2.5 py-1 text-xs font-medium hover:bg-background transition-colors"
+                          title="Copy Discord ID"
+                        >
+                          {copiedId === "discord-id" ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-green-500" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>Copy ID</span>
+                            </>
+                          )}
+                        </button>
+                        <a
+                          href={`https://discord.com/users/${profile.discordId}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded bg-[#5865F2] px-3 py-1 text-xs font-medium text-white hover:bg-[#4752C4] shadow-xs transition-colors"
+                          title="Open Discord Profile in browser or app"
+                        >
+                          <span>Open Discord</span>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      </div>
                     </div>
                   )}
 
