@@ -40,6 +40,9 @@ import {
   Layers,
   Info,
   CheckCheck,
+  Wallet,
+  Lock,
+  Unlock,
 } from "lucide-react";
 
 export type OutfitItem = {
@@ -48,6 +51,7 @@ export type OutfitItem = {
   rarity: string;
   category?: string | null;
   imageUrl: string;
+  accountBound?: boolean | null;
 };
 
 export type HighrisePost = {
@@ -95,6 +99,7 @@ export type HighriseUserProfile = {
   avatarUrl: string | null;
   iconUrl: string | null;
   discordId: string | null;
+  ethWallet: string | null;
   voiceEnabled: boolean;
   isDesigner: boolean;
   isStaff: boolean;
@@ -165,15 +170,29 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
         console.warn("Could not fetch user details from webapi:", err);
       }
 
-      // Map outfit items with direct Highrise CDN images
+      // Map outfit items with direct Highrise CDN images and account_bound status from apiUser
+      const apiOutfitMap = new Map<string, any>();
+      if (Array.isArray(apiUser.outfit)) {
+        apiUser.outfit.forEach((item: any) => {
+          if (item?.item_id) {
+            apiOutfitMap.set(item.item_id, item);
+          }
+        });
+      }
+
       const outfit: OutfitItem[] = Array.isArray(profile.outfit)
         ? profile.outfit.map((item: any) => {
             const itemId = item.item_id || "";
+            const apiItem = apiOutfitMap.get(itemId);
             return {
               itemId,
-              name: item.name || itemId || "Item",
-              rarity: item.rarity || "common",
-              category: item.category || null,
+              name: item.name || apiItem?.name || itemId || "Item",
+              rarity: item.rarity || apiItem?.rarity || "common",
+              category: item.category || apiItem?.category || null,
+              accountBound:
+                apiItem?.account_bound !== undefined
+                  ? Boolean(apiItem.account_bound)
+                  : null,
               imageUrl: `https://cdn.highrisegame.com/avatar/${itemId}.png`,
             };
           })
@@ -250,6 +269,34 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
         }
       } catch (err) {
         console.warn("Could not fetch posts:", err);
+      }
+
+      // 3.5. Fetch Web3 / ETH wallet if linked
+      let ethWallet: string | null = null;
+      try {
+        const walletRes = await fetch("https://highrise.game/web/api", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            Origin: "https://highrise.game",
+            Referer: "https://highrise.game/",
+          },
+          body: JSON.stringify({
+            _type: "GetUserByUsernameRequest",
+            username: profile.username || cleanUsername,
+          }),
+        });
+
+        if (walletRes.ok) {
+          const walletJson = await walletRes.json();
+          if (typeof walletJson?.eth_wallet === "string" && walletJson.eth_wallet.trim()) {
+            ethWallet = walletJson.eth_wallet.trim();
+          }
+        }
+      } catch (err) {
+        console.warn("Could not fetch eth wallet:", err);
       }
 
       // 4. Fetch User Rooms via Highrise Web API (GetUserRoomsRequest)
@@ -331,7 +378,7 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
       else if (bodyScaleItemId === "humanoid-size-shorter") bodyScale = "Short (Compact)";
       else if (bodyScaleItemId === "humanoid-size-shorter2") bodyScale = "Short 2 (Minimum)";
 
-      // Determine roles
+      // Determine roles strictly to prevent false classifications
       const rawBadge = profile.badge ?? apiUser.badge ?? null;
       const isStaff =
         rawBadge === 2 ||
@@ -341,17 +388,7 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
       const isDesigner = Boolean(profile.is_designer || apiUser.is_designer);
 
       const hasNftAvatar = equippedItems.some((it: any) => Boolean(it.nft_metadata || it.nfi_metadata));
-      const hasCreatureClub =
-        hasNftAvatar ||
-        equippedItems.some((it: any) => {
-          const id = String(it.item_id || "").toLowerCase();
-          return id.includes("hcc") || id.includes("creature");
-        }) ||
-        (Array.isArray(profile.outfit) &&
-          profile.outfit.some((it: any) => {
-            const id = String(it.item_id || "").toLowerCase();
-            return id.includes("hcc") || id.includes("creature");
-          }));
+      const hasCreatureClub = Boolean(hasNftAvatar || (ethWallet && ethWallet.length > 0));
 
       // Appearance Hex Palettes
       let colorPalettes: { skin?: string; eyes?: string } | null = null;
@@ -408,6 +445,7 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
         avatarUrl,
         iconUrl,
         discordId: apiUser.discord_id ? String(apiUser.discord_id) : null,
+        ethWallet,
         voiceEnabled: Boolean(apiUser.voice_enabled),
         isDesigner,
         isStaff,
@@ -449,13 +487,30 @@ export const Route = createFileRoute("/info")({
   component: InfoPage,
 });
 
-function calculateAccountAge(joinedAt: string | null | undefined): string {
-  if (!joinedAt) return "";
+function parseSafeDate(dateStr: string | null | undefined): Date | null {
+  if (!dateStr) return null;
   try {
-    const joined = new Date(joinedAt);
+    // Replace space with T to handle "YYYY-MM-DD HH:MM:SS" reliably across all browsers (including Safari)
+    const sanitized = String(dateStr).trim().replace(" ", "T");
+    const d = new Date(sanitized);
+    return isNaN(d.getTime()) ? null : d;
+  } catch {
+    return null;
+  }
+}
+
+function calculateAccountAge(joinedAt: string | null | undefined): string {
+  const joined = parseSafeDate(joinedAt);
+  if (!joined) return "";
+  try {
     const now = new Date();
     let years = now.getFullYear() - joined.getFullYear();
     let months = now.getMonth() - joined.getMonth();
+    let days = now.getDate() - joined.getDate();
+    if (days < 0) {
+      months--;
+      days += 30;
+    }
     if (months < 0) {
       years--;
       months += 12;
@@ -464,8 +519,7 @@ function calculateAccountAge(joinedAt: string | null | undefined): string {
       return months > 0 ? `${years}y ${months}m` : `${years}y`;
     }
     if (months > 0) return `${months}m`;
-    const days = Math.floor((now.getTime() - joined.getTime()) / (1000 * 60 * 60 * 24));
-    return `${days}d`;
+    return `${Math.max(1, days)}d`;
   } catch {
     return "";
   }
@@ -579,20 +633,43 @@ const copyToClipboard = (text: string, id: string) => {
   };
 
   const formatDate = (isoString: string | null | undefined) => {
-    if (!isoString) return "N/A";
+    const d = parseSafeDate(isoString);
+    if (!d) return "N/A";
     try {
-      return new Date(isoString).toLocaleDateString("en-US", {
+      return d.toLocaleDateString("en-US", {
         year: "numeric",
         month: "short",
         day: "numeric",
       });
     } catch {
-      return isoString;
+      return isoString || "N/A";
     }
   };
 
   const accountAge = profile ? calculateAccountAge(profile.joinedAt) : "";
-  const isVeteran = profile?.joinedAt ? (new Date().getFullYear() - new Date(profile.joinedAt).getFullYear()) >= 4 : false;
+  const joinedDate = profile?.joinedAt ? parseSafeDate(profile.joinedAt) : null;
+
+  let veteranTier: { label: string; color: string } | null = null;
+  if (joinedDate) {
+    const joinYear = joinedDate.getFullYear();
+    const diffYears = (new Date().getTime() - joinedDate.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
+    if (joinYear <= 2016) {
+      veteranTier = {
+        label: "OG Veteran (2014-2016)",
+        color: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
+      };
+    } else if (diffYears >= 4) {
+      veteranTier = {
+        label: `Veteran (${Math.floor(diffYears)}+y)`,
+        color: "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400 border-yellow-500/30",
+      };
+    } else if (diffYears < 0.5) {
+      veteranTier = {
+        label: "Newcomer (<6m)",
+        color: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30",
+      };
+    }
+  }
 
   const onlineStatus = profile
     ? parseHighriseLastOnline(profile.lastOnlineIn, Boolean(profile.activeRoom))
@@ -826,7 +903,14 @@ const copyToClipboard = (text: string, id: string) => {
                         {profile.hasCreatureClub && (
                           <Badge className="gap-1 bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 text-xs font-semibold">
                             <Tag className="h-3.5 w-3.5" />
-                            <span>Creature Club</span>
+                            <span>Web3 / Creature</span>
+                          </Badge>
+                        )}
+
+                        {profile.ethWallet && (
+                          <Badge className="gap-1 bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 text-xs font-semibold">
+                            <Wallet className="h-3.5 w-3.5" />
+                            <span>Web3 Linked</span>
                           </Badge>
                         )}
 
@@ -849,10 +933,10 @@ const copyToClipboard = (text: string, id: string) => {
                           </Badge>
                         )}
 
-                        {isVeteran && (
-                          <Badge className="gap-1 bg-yellow-500/15 text-yellow-600 dark:text-yellow-400 border border-yellow-500/30 text-xs font-medium">
+                        {veteranTier && (
+                          <Badge className={`gap-1 border text-xs font-medium ${veteranTier.color}`}>
                             <Award className="h-3.5 w-3.5" />
-                            <span>Veteran (OG)</span>
+                            <span>{veteranTier.label}</span>
                           </Badge>
                         )}
 
@@ -944,6 +1028,49 @@ const copyToClipboard = (text: string, id: string) => {
                     </div>
                   )}
 
+                  {/* Web3 / Ethereum Wallet Banner if linked */}
+                  {profile.ethWallet && (
+                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-2.5 text-xs text-foreground">
+                      <div className="flex items-center gap-2 font-medium">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-cyan-500 text-white text-xs font-bold shadow-xs">
+                          Ξ
+                        </span>
+                        <span>
+                          Web3 Wallet: <span className="font-mono font-bold text-foreground">{profile.ethWallet.slice(0, 6)}...{profile.ethWallet.slice(-4)}</span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                        <button
+                          onClick={() => copyToClipboard(profile.ethWallet!, "eth-wallet")}
+                          className="inline-flex items-center gap-1 rounded border border-cyan-500/30 bg-background/80 px-2.5 py-1 text-xs font-medium hover:bg-background transition-colors"
+                          title="Copy Full Ethereum Address"
+                        >
+                          {copiedId === "eth-wallet" ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-green-500" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>Copy Address</span>
+                            </>
+                          )}
+                        </button>
+                        <a
+                          href={`https://etherscan.io/address/${profile.ethWallet}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded bg-cyan-600 px-3 py-1 text-xs font-medium text-white hover:bg-cyan-700 shadow-xs transition-colors"
+                          title="View on Etherscan"
+                        >
+                          <span>Etherscan</span>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Bio */}
                   {profile.bio && (
                     <div className="rounded-lg bg-muted/40 p-3 text-sm leading-relaxed text-foreground/90 whitespace-pre-wrap font-sans">
@@ -972,15 +1099,13 @@ const copyToClipboard = (text: string, id: string) => {
                       </p>
                     </div>
                     <div className="rounded-lg border bg-card/60 p-3 text-center">
-                      <p className="text-xs text-muted-foreground">Joined / Age</p>
+                      <p className="text-xs text-muted-foreground">Account Age</p>
                       <p className="text-sm font-semibold text-foreground mt-1">
-                        {formatDate(profile.joinedAt)}
+                        {accountAge || formatDate(profile.joinedAt)}
                       </p>
-                      {accountAge && (
-                        <p className="text-[11px] text-muted-foreground mt-0.5">
-                          {accountAge} old
-                        </p>
-                      )}
+                      <p className="text-[11px] text-muted-foreground mt-0.5" title="Registration Date">
+                        Joined {formatDate(profile.joinedAt)}
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -1103,6 +1228,20 @@ const copyToClipboard = (text: string, id: string) => {
                             </p>
                           )}
 
+                          <div className="flex items-center gap-1.5 pt-1">
+                            {item.accountBound === true ? (
+                              <Badge variant="secondary" className="gap-1 text-[10px] text-muted-foreground bg-muted/60 border h-4 py-0 px-1.5">
+                                <Lock className="h-2.5 w-2.5" />
+                                <span>Account Bound</span>
+                              </Badge>
+                            ) : item.accountBound === false ? (
+                              <Badge variant="outline" className="gap-1 text-[10px] text-emerald-600 dark:text-emerald-400 border-emerald-500/30 h-4 py-0 px-1.5">
+                                <Unlock className="h-2.5 w-2.5" />
+                                <span>Tradeable</span>
+                              </Badge>
+                            ) : null}
+                          </div>
+
                           {/* Item ID with 1-click copy */}
                           <div className="pt-1 flex items-center gap-1.5">
                             <button
@@ -1128,6 +1267,43 @@ const copyToClipboard = (text: string, id: string) => {
 
             {/* TAB 2: POSTS (MEDIA + TEXT-ONLY POSTS) */}
             <TabsContent value="posts" className="mt-6 space-y-4">
+              {/* Posts Engagement Analytics Banner */}
+              {profile.posts.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-lg border bg-card/60">
+                  <div className="text-center">
+                    <p className="text-[11px] text-muted-foreground">Recent Posts</p>
+                    <p className="text-base font-bold text-foreground mt-0.5">{profile.posts.length}</p>
+                  </div>
+                  <div className="text-center">
+                    <p className="text-[11px] text-muted-foreground flex items-center justify-center gap-1">
+                      <Heart className="h-3 w-3 text-red-500" />
+                      <span>Total Likes</span>
+                    </p>
+                    <p className="text-base font-bold text-foreground mt-0.5">
+                      {profile.posts.reduce((acc, p) => acc + (p.numLikes || 0), 0).toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="text-center">
+                    <p className="text-[11px] text-muted-foreground flex items-center justify-center gap-1">
+                      <MessageCircle className="h-3 w-3 text-blue-500" />
+                      <span>Total Comments</span>
+                    </p>
+                    <p className="text-base font-bold text-foreground mt-0.5">
+                      {profile.posts.reduce((acc, p) => acc + (p.numComments || 0), 0).toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="text-center">
+                    <p className="text-[11px] text-muted-foreground flex items-center justify-center gap-1">
+                      <Repeat2 className="h-3 w-3 text-green-500" />
+                      <span>Total Reposts</span>
+                    </p>
+                    <p className="text-base font-bold text-foreground mt-0.5">
+                      {profile.posts.reduce((acc, p) => acc + (p.numReposts || 0), 0).toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-lg font-bold tracking-tight">Recent Posts</h3>
@@ -1239,6 +1415,23 @@ const copyToClipboard = (text: string, id: string) => {
 
             {/* TAB 3: ROOMS */}
             <TabsContent value="rooms" className="mt-6 space-y-4">
+              {/* Rooms Overview Banner */}
+              {profile.rooms.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border bg-card/60">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted-foreground">Total Created Rooms:</span>
+                    <Badge variant="secondary" className="font-bold text-xs">{profile.rooms.length}</Badge>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted-foreground">Players Currently in Rooms:</span>
+                    <Badge variant="outline" className="gap-1 text-xs text-emerald-600 dark:text-emerald-400 border-emerald-500/30">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      <span>{profile.rooms.reduce((acc, r) => acc + (r.numConnected || 0), 0)} Online</span>
+                    </Badge>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-lg font-bold tracking-tight">Owned Rooms</h3>
@@ -1555,6 +1748,27 @@ const copyToClipboard = (text: string, id: string) => {
                         {profile.joinedAt || "N/A"}
                       </span>
                     </div>
+                    {profile.ethWallet && (
+                      <div className="flex items-center justify-between py-1 border-b">
+                        <span className="text-muted-foreground">Web3 / ETH Wallet</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {profile.ethWallet.slice(0, 6)}...{profile.ethWallet.slice(-4)}
+                          </span>
+                          <button
+                            onClick={() => copyToClipboard(profile.ethWallet!, "spec-eth-wallet")}
+                            className="hover:text-foreground text-muted-foreground"
+                            title="Copy Wallet Address"
+                          >
+                            {copiedId === "spec-eth-wallet" ? (
+                              <Check className="h-3.5 w-3.5 text-green-500" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between py-1">
                       <span className="text-muted-foreground">Country Code</span>
                       <span className="font-mono text-xs font-bold uppercase">
