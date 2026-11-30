@@ -30,7 +30,7 @@ function Welcome() {
   const emotes = useLiveList("emotes", EMOTES);
   const items = useLiveList("items", ITEMS);
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col justify-center px-4 py-12">
+    <main className="mx-auto flex min-h-screen max-w-4xl flex-col justify-center px-4 py-12">
       <p className="text-sm font-medium tracking-wide text-muted-foreground">
         BANKI VENILAND
       </p>
@@ -42,7 +42,7 @@ function Welcome() {
         download buttons for the full list.
       </p>
 
-      <div className="mt-10 grid gap-4 sm:grid-cols-2">
+      <div className="mt-10 grid gap-4 sm:grid-cols-3">
         <Link
           to="/emotes"
           className="group rounded-xl border bg-card p-6 transition-colors hover:border-primary hover:bg-accent"
@@ -70,6 +70,20 @@ function Welcome() {
           </p>
           <span className="mt-4 inline-block text-sm font-medium text-primary">
             Open item list →
+          </span>
+        </Link>
+
+        <Link
+          to="/info"
+          className="group rounded-xl border bg-card p-6 transition-colors hover:border-primary hover:bg-accent"
+        >
+          <span className="text-3xl">👤</span>
+          <h2 className="mt-4 text-xl font-semibold">User Info</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Lookup player profile, user ID, outfit, and stats directly from Highrise.
+          </p>
+          <span className="mt-4 inline-block text-sm font-medium text-primary">
+            Lookup user →
           </span>
         </Link>
       </div>
