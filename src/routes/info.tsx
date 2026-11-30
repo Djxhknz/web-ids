@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  Store,
   Search,
   Copy,
   Check,
@@ -40,10 +41,17 @@ import {
   Layers,
   Info,
   CheckCheck,
-  Wallet,
   Lock,
   Unlock,
 } from "lucide-react";
+
+export type StorefrontItem = {
+  itemId: string;
+  name: string;
+  rarity: string;
+  category?: string | null;
+  imageUrl: string;
+};
 
 export type OutfitItem = {
   itemId: string;
@@ -99,7 +107,6 @@ export type HighriseUserProfile = {
   avatarUrl: string | null;
   iconUrl: string | null;
   discordId: string | null;
-  ethWallet: string | null;
   voiceEnabled: boolean;
   isDesigner: boolean;
   isStaff: boolean;
@@ -115,6 +122,7 @@ export type HighriseUserProfile = {
   outfit: OutfitItem[];
   posts: HighrisePost[];
   rooms: HighriseRoom[];
+  storefront: StorefrontItem[];
 };
 
 export const fetchHighriseProfile = createServerFn({ method: "GET" })
@@ -271,10 +279,10 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
         console.warn("Could not fetch posts:", err);
       }
 
-      // 3.5. Fetch Web3 / ETH wallet if linked
-      let ethWallet: string | null = null;
+      // 3.5. Fetch User Storefront Showcase Items
+      let storefront: StorefrontItem[] = [];
       try {
-        const walletRes = await fetch("https://highrise.game/web/api", {
+        const storeRes = await fetch("https://highrise.game/web/api", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -284,19 +292,28 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
             Referer: "https://highrise.game/",
           },
           body: JSON.stringify({
-            _type: "GetUserByUsernameRequest",
-            username: profile.username || cleanUsername,
+            _type: "GetUserStorefrontRequest",
+            user_id: userId,
           }),
         });
 
-        if (walletRes.ok) {
-          const walletJson = await walletRes.json();
-          if (typeof walletJson?.eth_wallet === "string" && walletJson.eth_wallet.trim()) {
-            ethWallet = walletJson.eth_wallet.trim();
+        if (storeRes.ok) {
+          const storeJson = await storeRes.json();
+          if (Array.isArray(storeJson?.storefront)) {
+            storefront = storeJson.storefront.map((item: any) => {
+              const itemId = item.item_id || "";
+              return {
+                itemId,
+                name: item.name || itemId || "Item",
+                rarity: item.rarity || "common",
+                category: item.category || null,
+                imageUrl: `https://cdn.highrisegame.com/avatar/${itemId}.png`,
+              };
+            });
           }
         }
       } catch (err) {
-        console.warn("Could not fetch eth wallet:", err);
+        console.warn("Could not fetch user storefront:", err);
       }
 
       // 4. Fetch User Rooms via Highrise Web API (GetUserRoomsRequest)
@@ -388,7 +405,7 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
       const isDesigner = Boolean(profile.is_designer || apiUser.is_designer);
 
       const hasNftAvatar = equippedItems.some((it: any) => Boolean(it.nft_metadata || it.nfi_metadata));
-      const hasCreatureClub = Boolean(hasNftAvatar || (ethWallet && ethWallet.length > 0));
+      const hasCreatureClub = Boolean(hasNftAvatar);
 
       // Appearance Hex Palettes
       let colorPalettes: { skin?: string; eyes?: string } | null = null;
@@ -445,7 +462,7 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
         avatarUrl,
         iconUrl,
         discordId: apiUser.discord_id ? String(apiUser.discord_id) : null,
-        ethWallet,
+        storefront,
         voiceEnabled: Boolean(apiUser.voice_enabled),
         isDesigner,
         isStaff,
@@ -903,14 +920,7 @@ const copyToClipboard = (text: string, id: string) => {
                         {profile.hasCreatureClub && (
                           <Badge className="gap-1 bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 text-xs font-semibold">
                             <Tag className="h-3.5 w-3.5" />
-                            <span>Web3 / Creature</span>
-                          </Badge>
-                        )}
-
-                        {profile.ethWallet && (
-                          <Badge className="gap-1 bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 text-xs font-semibold">
-                            <Wallet className="h-3.5 w-3.5" />
-                            <span>Web3 Linked</span>
+                            <span>Creature Club</span>
                           </Badge>
                         )}
 
@@ -1028,49 +1038,6 @@ const copyToClipboard = (text: string, id: string) => {
                     </div>
                   )}
 
-                  {/* Web3 / Ethereum Wallet Banner if linked */}
-                  {profile.ethWallet && (
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-2.5 text-xs text-foreground">
-                      <div className="flex items-center gap-2 font-medium">
-                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-cyan-500 text-white text-xs font-bold shadow-xs">
-                          Ξ
-                        </span>
-                        <span>
-                          Web3 Wallet: <span className="font-mono font-bold text-foreground">{profile.ethWallet.slice(0, 6)}...{profile.ethWallet.slice(-4)}</span>
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-                        <button
-                          onClick={() => copyToClipboard(profile.ethWallet!, "eth-wallet")}
-                          className="inline-flex items-center gap-1 rounded border border-cyan-500/30 bg-background/80 px-2.5 py-1 text-xs font-medium hover:bg-background transition-colors"
-                          title="Copy Full Ethereum Address"
-                        >
-                          {copiedId === "eth-wallet" ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-green-500" />
-                              <span>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" />
-                              <span>Copy Address</span>
-                            </>
-                          )}
-                        </button>
-                        <a
-                          href={`https://etherscan.io/address/${profile.ethWallet}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded bg-cyan-600 px-3 py-1 text-xs font-medium text-white hover:bg-cyan-700 shadow-xs transition-colors"
-                          title="View on Etherscan"
-                        >
-                          <span>Etherscan</span>
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      </div>
-                    </div>
-                  )}
-
                   {/* Bio */}
                   {profile.bio && (
                     <div className="rounded-lg bg-muted/40 p-3 text-sm leading-relaxed text-foreground/90 whitespace-pre-wrap font-sans">
@@ -1119,6 +1086,10 @@ const copyToClipboard = (text: string, id: string) => {
               <TabsTrigger value="outfit" className="gap-2 py-2.5 text-xs sm:text-sm font-medium">
                 <Shirt className="h-4 w-4" />
                 <span>Outfit ({profile.outfit.length})</span>
+              </TabsTrigger>
+              <TabsTrigger value="storefront" className="gap-2 py-2.5 text-xs sm:text-sm font-medium">
+                <Store className="h-4 w-4" />
+                <span>Storefront ({profile.storefront.length})</span>
               </TabsTrigger>
               <TabsTrigger value="rooms" className="gap-2 py-2.5 text-xs sm:text-sm font-medium">
                 <DoorOpen className="h-4 w-4" />
@@ -1264,6 +1235,88 @@ const copyToClipboard = (text: string, id: string) => {
                 </div>
               )}
             </TabsContent>
+
+            {/* TAB: STOREFRONT */}
+            <TabsContent value="storefront" className="mt-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-lg font-bold tracking-tight">Storefront Showcase</h3>
+                  <p className="text-sm text-muted-foreground">
+                    Items displayed in {profile.username}'s personal shop showcase ({profile.storefront.length} items).
+                  </p>
+                </div>
+              </div>
+
+              {profile.storefront.length === 0 ? (
+                <div className="rounded-xl border border-dashed p-8 text-center text-muted-foreground">
+                  <Store className="mx-auto h-8 w-8 opacity-40 mb-2" />
+                  <p>No items showcased in storefront.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                  {profile.storefront.map((item, idx) => {
+
+
+                    return (
+                      <div
+                        key={`${item.itemId}-${idx}`}
+                        className="group relative flex flex-col justify-between overflow-hidden rounded-xl border bg-card/60 p-2.5 transition-all hover:border-primary/50 hover:shadow-md"
+                      >
+                        <div className="relative flex aspect-square w-full items-center justify-center rounded-lg bg-muted/30 p-2 overflow-hidden">
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            className="h-full w-full object-contain filter drop-shadow-sm transition-transform duration-200 group-hover:scale-110"
+                            loading="lazy"
+                            onError={(e) => {
+                              (e.target as HTMLElement).style.opacity = "0.3";
+                            }}
+                          />
+                          <Badge
+                            variant="outline"
+                            className="absolute top-1 left-1 px-1.5 py-0 text-[9px] font-bold uppercase tracking-wider bg-background/80 border shadow-2xs"
+                          >
+                            {item.rarity || "Common"}
+                          </Badge>
+                        </div>
+
+                        <div className="mt-2 space-y-1">
+                          <p className="line-clamp-1 text-xs font-semibold text-foreground" title={item.name}>
+                            {item.name}
+                          </p>
+                          {item.category && (
+                            <p className="text-[10px] text-muted-foreground capitalize">
+                              {item.category}
+                            </p>
+                          )}
+
+                          <div className="pt-1 flex items-center gap-1.5">
+                            <button
+                              onClick={() => copyToClipboard(item.itemId, `store-${item.itemId}-${idx}`)}
+                              className="w-full inline-flex items-center justify-center gap-1 rounded bg-muted/60 hover:bg-muted py-1 px-1.5 text-[10px] font-mono font-medium text-foreground transition-colors"
+                              title="Copy Item ID"
+                            >
+                              {copiedId === `store-${item.itemId}-${idx}` ? (
+                                <>
+                                  <Check className="h-2.5 w-2.5 text-green-500" />
+                                  <span className="text-green-500 font-sans">Copied!</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-2.5 w-2.5 text-muted-foreground" />
+                                  <span className="truncate">{item.itemId}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </TabsContent>
+
 
             {/* TAB 2: POSTS (MEDIA + TEXT-ONLY POSTS) */}
             <TabsContent value="posts" className="mt-6 space-y-4">
@@ -1742,25 +1795,18 @@ const copyToClipboard = (text: string, id: string) => {
                         </div>
                       </div>
                     )}
-                    <div className="flex items-center justify-between py-1 border-b">
-                      <span className="text-muted-foreground">Joined Highrise</span>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {profile.joinedAt || "N/A"}
-                      </span>
-                    </div>
-                    {profile.ethWallet && (
+{profile.crew && (
                       <div className="flex items-center justify-between py-1 border-b">
-                        <span className="text-muted-foreground">Web3 / ETH Wallet</span>
+                        <span className="text-muted-foreground">Crew</span>
                         <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {profile.ethWallet.slice(0, 6)}...{profile.ethWallet.slice(-4)}
-                          </span>
+                          <span className="font-semibold text-xs text-foreground">{profile.crew.name}</span>
+                          <span className="font-mono text-[11px] text-muted-foreground">({profile.crew.id})</span>
                           <button
-                            onClick={() => copyToClipboard(profile.ethWallet!, "spec-eth-wallet")}
+                            onClick={() => copyToClipboard(profile.crew!.id, "spec-crew-id")}
                             className="hover:text-foreground text-muted-foreground"
-                            title="Copy Wallet Address"
+                            title="Copy Crew ID"
                           >
-                            {copiedId === "spec-eth-wallet" ? (
+                            {copiedId === "spec-crew-id" ? (
                               <Check className="h-3.5 w-3.5 text-green-500" />
                             ) : (
                               <Copy className="h-3.5 w-3.5" />
@@ -1769,6 +1815,13 @@ const copyToClipboard = (text: string, id: string) => {
                         </div>
                       </div>
                     )}
+                    <div className="flex items-center justify-between py-1 border-b">
+                      <span className="text-muted-foreground">Joined Highrise</span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {profile.joinedAt || "N/A"}
+                      </span>
+                    </div>
+                    
                     <div className="flex items-center justify-between py-1">
                       <span className="text-muted-foreground">Country Code</span>
                       <span className="font-mono text-xs font-bold uppercase">
