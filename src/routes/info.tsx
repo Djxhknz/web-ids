@@ -57,10 +57,14 @@ export type HighrisePost = {
 export type HighriseRoom = {
   roomId: string;
   dispName: string;
+  rawName?: string;
   description: string | null;
   category: string | null;
   numConnected: number;
+  maxCount: number;
+  language?: string | null;
   thumbnailUrl: string | null;
+  appLink: string;
   createdAt: string | null;
 };
 
@@ -233,35 +237,54 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
         console.warn("Could not fetch posts:", err);
       }
 
-      // 4. Fetch User Rooms
+      // 4. Fetch User Rooms via Highrise Web API (GetUserRoomsRequest)
       let rooms: HighriseRoom[] = [];
       try {
-        const roomsRes = await fetch(
-          `https://webapi.highrise.game/rooms?owner_id=${userId}&limit=20`,
-          {
-            headers: {
-              "User-Agent": "Mozilla/5.0",
-              Accept: "application/json",
-            },
-          }
-        );
+        const roomsRes = await fetch("https://highrise.game/web/api", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            Origin: "https://highrise.game",
+            Referer: "https://highrise.game/",
+          },
+          body: JSON.stringify({
+            _type: "GetUserRoomsRequest",
+            user_id: userId,
+          }),
+        });
 
         if (roomsRes.ok) {
           const roomsJson = await roomsRes.json();
           if (Array.isArray(roomsJson?.rooms)) {
-            rooms = roomsJson.rooms.map((r: any) => ({
-              roomId: r.room_id || "",
-              dispName: r.disp_name || "Room",
-              description: r.description || null,
-              category: r.category || null,
-              numConnected: r.num_connected ?? 0,
-              thumbnailUrl: r.thumbnail_url || null,
-              createdAt: r.created_at || null,
-            }));
+            rooms = roomsJson.rooms.map((r: any) => {
+              const rawName = r.name || "Room";
+              // Remove Highrise hex color codes like <#0173DF>
+              const cleanName = rawName.replace(/<#[0-9a-fA-F]{6}>/g, "").trim();
+              const mediaUrl =
+                r.media_url && r.media_url !== "None" && typeof r.media_url === "string"
+                  ? r.media_url
+                  : null;
+
+              return {
+                roomId: r.room_id || "",
+                dispName: cleanName || rawName,
+                rawName,
+                description: r.description && r.description !== "None" ? r.description : null,
+                category: r.category || null,
+                numConnected: r.current_count ?? 0,
+                maxCount: r.max_count ?? 0,
+                language: r.language || null,
+                thumbnailUrl: mediaUrl,
+                appLink: `https://highrise.sng.link/Bxfcy/4npc?_dl=https%3A%2F%2Fhigh.rs%2Froom%3Fid%3D${r.room_id}`,
+                createdAt: null,
+              };
+            });
           }
         }
       } catch (err) {
-        console.warn("Could not fetch rooms:", err);
+        console.warn("Could not fetch user rooms from web api:", err);
       }
 
       // Parse active room if available
@@ -960,43 +983,58 @@ function InfoPage() {
                 <div>
                   <h3 className="text-lg font-bold tracking-tight">Owned Rooms</h3>
                   <p className="text-sm text-muted-foreground">
-                    Public rooms created by {profile.username}. Click room ID to copy.
+                    Rooms created by {profile.username} ({profile.rooms.length} found). Click ID or teleport to copy.
                   </p>
                 </div>
               </div>
 
               {profile.rooms.length === 0 ? (
                 <div className="rounded-xl border border-dashed p-8 text-center text-muted-foreground">
-                  No public rooms found for this player.
+                  No created rooms found for this player.
                 </div>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
                   {profile.rooms.map((room) => (
-                    <Card key={room.roomId} className="overflow-hidden border bg-card flex flex-col justify-between">
-                      {room.thumbnailUrl && (
+                    <Card key={room.roomId} className="overflow-hidden border bg-card flex flex-col justify-between hover:shadow-md transition-shadow">
+                      {/* Room Banner / Thumbnail */}
+                      {room.thumbnailUrl ? (
                         <div className="relative aspect-video w-full overflow-hidden bg-muted/40 border-b">
                           <img
                             src={room.thumbnailUrl}
                             alt={room.dispName}
-                            className="h-full w-full object-cover"
+                            className="h-full w-full object-cover transition-transform hover:scale-105 duration-300"
                             loading="lazy"
                           />
+                          {room.category && (
+                            <Badge variant="secondary" className="absolute top-2.5 left-2.5 capitalize text-[10px] bg-background/80 backdrop-blur-xs">
+                              {room.category}
+                            </Badge>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="relative h-24 w-full bg-gradient-to-r from-muted/60 via-muted/30 to-muted/60 border-b flex items-center justify-center p-3">
+                          <DoorOpen className="h-8 w-8 text-muted-foreground/50" />
+                          {room.category && (
+                            <Badge variant="secondary" className="absolute top-2.5 left-2.5 capitalize text-[10px] bg-background/80">
+                              {room.category}
+                            </Badge>
+                          )}
                         </div>
                       )}
 
                       <CardContent className="p-4 flex-1 flex flex-col justify-between space-y-3">
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <h4 className="font-semibold text-base text-foreground truncate">
+                        <div className="space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <h4 className="font-semibold text-base text-foreground leading-snug line-clamp-1" title={room.dispName}>
                               {room.dispName}
                             </h4>
                             {room.numConnected > 0 ? (
                               <Badge variant="default" className="text-[10px] bg-emerald-600 text-white shrink-0">
-                                {room.numConnected} Online
+                                {room.numConnected} / {room.maxCount || 50} Online
                               </Badge>
                             ) : (
                               <Badge variant="outline" className="text-[10px] text-muted-foreground shrink-0">
-                                Empty
+                                Cap: {room.maxCount || 10}
                               </Badge>
                             )}
                           </div>
@@ -1008,29 +1046,53 @@ function InfoPage() {
                           )}
                         </div>
 
-                        <div className="pt-2 border-t flex items-center justify-between text-xs">
-                          <button
-                            onClick={() => copyToClipboard(room.roomId, `room-${room.roomId}`)}
-                            className="flex items-center gap-1 font-mono text-muted-foreground hover:text-foreground transition-colors"
-                            title="Copy Room ID"
-                          >
-                            <span className="truncate max-w-[140px]">ID: {room.roomId}</span>
-                            {copiedId === `room-${room.roomId}` ? (
-                              <Check className="h-3 w-3 text-green-500" />
-                            ) : (
-                              <Copy className="h-3 w-3" />
-                            )}
-                          </button>
+                        {/* Actions & Room ID */}
+                        <div className="pt-2 border-t flex flex-col gap-2">
+                          <div className="flex items-center justify-between text-xs">
+                            <button
+                              onClick={() => copyToClipboard(room.roomId, `room-${room.roomId}`)}
+                              className="group/id flex items-center gap-1 font-mono text-muted-foreground hover:text-foreground transition-colors"
+                              title="Copy Room ID"
+                            >
+                              <span className="truncate max-w-[150px]">ID: {room.roomId}</span>
+                              {copiedId === `room-${room.roomId}` ? (
+                                <Check className="h-3 w-3 text-green-500 shrink-0" />
+                              ) : (
+                                <Copy className="h-3 w-3 shrink-0 opacity-70 group-hover/id:opacity-100" />
+                              )}
+                            </button>
 
-                          <a
-                            href={`https://highrise.game/room/${room.roomId}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
-                          >
-                            <span>Open Room</span>
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
+                            <button
+                              onClick={() => copyToClipboard(`:teleport ${room.roomId}`, `tp-${room.roomId}`)}
+                              className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded border bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+                              title="Copy bot teleport command"
+                            >
+                              {copiedId === `tp-${room.roomId}` ? (
+                                <>
+                                  <Check className="h-3 w-3 text-green-500" />
+                                  <span className="text-green-500">Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" />
+                                  <span>:teleport</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          <div className="pt-1 flex items-center justify-end">
+                            <a
+                              href={room.appLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 text-xs text-primary font-medium hover:underline"
+                              title="Open Room in Highrise App"
+                            >
+                              <span>Open in Highrise</span>
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          </div>
                         </div>
                       </CardContent>
                     </Card>
