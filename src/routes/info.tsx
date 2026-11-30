@@ -24,6 +24,14 @@ import {
   Users,
   Calendar,
   Sparkles,
+  Mic,
+  MicOff,
+  Radio,
+  Clock,
+  Quote,
+  Palette,
+  Hash,
+  Share2,
 } from "lucide-react";
 
 export type OutfitItem = {
@@ -37,7 +45,7 @@ export type OutfitItem = {
 export type HighrisePost = {
   postId: string;
   type: string;
-  caption: string | null;
+  text: string | null;
   mediaUrl: string | null;
   mediaType: "image" | "video" | "none";
   numLikes: number;
@@ -56,17 +64,30 @@ export type HighriseRoom = {
   createdAt: string | null;
 };
 
+export type ActiveRoomInfo = {
+  roomId: string;
+  roomName?: string | null;
+  numConnected?: number | null;
+};
+
 export type HighriseUserProfile = {
   userId: string;
   username: string;
   bio: string;
   joinedAt: string | null;
+  lastOnlineIn: string | null;
   numFollowers: number;
   numFollowing: number;
   numFriends: number;
   crew: { id: string; name: string } | null;
   avatarUrl: string | null;
   iconUrl: string | null;
+  discordId: string | null;
+  voiceEnabled: boolean;
+  isDesigner: boolean;
+  badge: string | null;
+  countryCode: string | null;
+  activeRoom: ActiveRoomInfo | null;
   outfit: OutfitItem[];
   posts: HighrisePost[];
   rooms: HighriseRoom[];
@@ -108,6 +129,23 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
 
       const userId: string = profile.user_id;
 
+      // 2. Fetch extra user details from webapi.highrise.game/users/{userId}
+      let apiUser: any = {};
+      try {
+        const userRes = await fetch(`https://webapi.highrise.game/users/${userId}`, {
+          headers: {
+            "User-Agent": "Mozilla/5.0",
+            Accept: "application/json",
+          },
+        });
+        if (userRes.ok) {
+          const userJson = await userRes.json();
+          apiUser = userJson?.user || {};
+        }
+      } catch (err) {
+        console.warn("Could not fetch user details from webapi:", err);
+      }
+
       // Map outfit items with direct Highrise CDN images
       const outfit: OutfitItem[] = Array.isArray(profile.outfit)
         ? profile.outfit.map((item: any) => {
@@ -122,11 +160,11 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
           })
         : [];
 
-      // 2. Fetch User Posts
+      // 3. Fetch User Posts (Handling both text posts and media posts)
       let posts: HighrisePost[] = [];
       try {
         const postsRes = await fetch(
-          `https://webapi.highrise.game/posts?author_id=${userId}&limit=20`,
+          `https://webapi.highrise.game/posts?author_id=${userId}&limit=25`,
           {
             headers: {
               "User-Agent": "Mozilla/5.0",
@@ -137,9 +175,8 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
 
         let postsJson = postsRes.ok ? await postsRes.json() : null;
         if (!postsJson?.posts?.length) {
-          // Fallback to user_id parameter if author_id returned nothing
           const fallbackRes = await fetch(
-            `https://webapi.highrise.game/posts?user_id=${userId}&limit=20`,
+            `https://webapi.highrise.game/posts?user_id=${userId}&limit=25`,
             {
               headers: {
                 "User-Agent": "Mozilla/5.0",
@@ -167,10 +204,22 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
               }
             }
 
+            // Extract text from caption, or body.text if text-only post
+            let postText: string | null = null;
+            if (typeof p.caption === "string" && p.caption.trim()) {
+              postText = p.caption.trim();
+            } else if (p.body) {
+              if (typeof p.body === "string" && p.body.trim()) {
+                postText = p.body.trim();
+              } else if (typeof p.body === "object" && typeof p.body.text === "string") {
+                postText = p.body.text.trim();
+              }
+            }
+
             return {
               postId: p.post_id || "",
-              type: p.type || "text",
-              caption: p.caption || null,
+              type: p.type || (mediaUrl ? "photo" : "text"),
+              text: postText,
               mediaUrl,
               mediaType,
               numLikes: p.num_likes ?? 0,
@@ -184,7 +233,7 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
         console.warn("Could not fetch posts:", err);
       }
 
-      // 3. Fetch User Rooms
+      // 4. Fetch User Rooms
       let rooms: HighriseRoom[] = [];
       try {
         const roomsRes = await fetch(
@@ -215,76 +264,134 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
         console.warn("Could not fetch rooms:", err);
       }
 
+      // Parse active room if available
+      let activeRoom: ActiveRoomInfo | null = null;
+      if (apiUser.active_room) {
+        if (typeof apiUser.active_room === "string") {
+          activeRoom = { roomId: apiUser.active_room };
+        } else if (typeof apiUser.active_room === "object") {
+          activeRoom = {
+            roomId: apiUser.active_room.room_id || apiUser.active_room.id || "",
+            roomName: apiUser.active_room.disp_name || apiUser.active_room.name || null,
+            numConnected: apiUser.active_room.num_connected ?? null,
+          };
+        }
+      }
+
+      // Avatar & icon URLs
+      const avatarUrl =
+        apiUser.avatar_url ||
+        (profile.avatar_key && profile.user_id
+          ? `https://cdn.highrisegame.com/user/${profile.user_id}/${profile.avatar_key}`
+          : null);
+
+      const iconUrl =
+        apiUser.icon_url ||
+        (profile.icon_key && profile.user_id
+          ? `https://cdn.highrisegame.com/user/${profile.user_id}/${profile.icon_key}`
+          : null);
+
       return {
         userId: profile.user_id,
         username: profile.username,
         bio: profile.bio || "",
-        joinedAt: profile.joined_at || null,
-        numFollowers: profile.num_followers ?? 0,
-        numFollowing: profile.num_following ?? 0,
-        numFriends: profile.num_friends ?? 0,
+        joinedAt: apiUser.joined_at || profile.joined_at || null,
+        lastOnlineIn: apiUser.last_online_in || profile.last_online_in || null,
+        numFollowers: profile.num_followers ?? apiUser.num_followers ?? 0,
+        numFollowing: profile.num_following ?? apiUser.num_following ?? 0,
+        numFriends: profile.num_friends ?? apiUser.num_friends ?? 0,
         crew: profile.crew?.name ? { id: profile.crew.id, name: profile.crew.name } : null,
-        avatarUrl:
-          profile.avatar_key && profile.user_id
-            ? `https://cdn.highrisegame.com/user/${profile.user_id}/${profile.avatar_key}`
-            : null,
-        iconUrl:
-          profile.icon_key && profile.user_id
-            ? `https://cdn.highrisegame.com/user/${profile.user_id}/${profile.icon_key}`
-            : null,
+        avatarUrl,
+        iconUrl,
+        discordId: apiUser.discord_id ? String(apiUser.discord_id) : null,
+        voiceEnabled: Boolean(apiUser.voice_enabled),
+        isDesigner: Boolean(profile.is_designer),
+        badge: profile.badge || null,
+        countryCode: apiUser.country_code || null,
+        activeRoom,
         outfit,
         posts,
         rooms,
       };
-    } catch (err: any) {
-      console.error("Error fetching Highrise profile:", err);
-      throw new Error(err.message || "Failed to fetch Highrise user profile");
+    } catch (err) {
+      console.error("Error in fetchHighriseProfile:", err);
+      throw err;
     }
   });
 
 export const Route = createFileRoute("/info")({
-  validateSearch: (search: Record<string, unknown>) => ({
-    user: typeof search.user === "string" ? search.user : "",
-  }),
-  loaderDeps: ({ search }) => ({ user: search.user }),
-  loader: async ({ deps }) => {
-    if (!deps.user) return null;
-    return await fetchHighriseProfile({ data: deps.user });
+  validateSearch: (search: Record<string, unknown>) => {
+    return {
+      user: typeof search.user === "string" ? search.user : undefined,
+    };
   },
-  head: () => ({
-    meta: [
-      { title: "User Info — Highrise Profile, Outfit, Posts & Rooms" },
-      {
-        name: "description",
-        content:
-          "Lookup Highrise user profiles, equipped item images and IDs, user posts, and owned rooms.",
-      },
-      { property: "og:title", content: "User Info — Highrise Profile Lookup" },
-      {
-        property: "og:description",
-        content: "Lookup Highrise user outfit items with images, posts, and rooms.",
-      },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-    ],
-  }),
+  loaderDeps: ({ search: { user } }) => ({ user }),
+  loader: async ({ deps: { user } }) => {
+    if (!user) return { profile: null, searchedUser: "" };
+    try {
+      const profile = await fetchHighriseProfile({ data: user });
+      return { profile, searchedUser: user };
+    } catch (err) {
+      return { profile: null, searchedUser: user };
+    }
+  },
   component: InfoPage,
 });
 
+function calculateAccountAge(joinedAt: string | null | undefined): string {
+  if (!joinedAt) return "";
+  try {
+    const joined = new Date(joinedAt);
+    const now = new Date();
+    let years = now.getFullYear() - joined.getFullYear();
+    let months = now.getMonth() - joined.getMonth();
+    if (months < 0) {
+      years--;
+      months += 12;
+    }
+    if (years > 0) {
+      return months > 0 ? `${years}y ${months}m` : `${years}y`;
+    }
+    if (months > 0) return `${months}m`;
+    const days = Math.floor((now.getTime() - joined.getTime()) / (1000 * 60 * 60 * 24));
+    return `${days}d`;
+  } catch {
+    return "";
+  }
+}
+
+function formatRelativeTime(dateString: string | null | undefined): { text: string; isRecent: boolean } {
+  if (!dateString) return { text: "Unknown", isRecent: false };
+  try {
+    const date = new Date(dateString);
+    const now = new Date();
+    const diffMs = now.getTime() - date.getTime();
+    if (diffMs < 0) return { text: "Online now", isRecent: true };
+    const diffMins = Math.floor(diffMs / (1000 * 60));
+    if (diffMins <= 15) return { text: "Online now", isRecent: true };
+    if (diffMins < 60) return { text: `Active ${diffMins}m ago`, isRecent: true };
+    const diffHours = Math.floor(diffMins / 60);
+    if (diffHours < 24) return { text: `Active ${diffHours}h ago`, isRecent: false };
+    const diffDays = Math.floor(diffHours / 24);
+    if (diffDays < 30) return { text: `Active ${diffDays}d ago`, isRecent: false };
+    const diffMonths = Math.floor(diffDays / 30);
+    if (diffMonths < 12) return { text: `Active ${diffMonths}mo ago`, isRecent: false };
+    const diffYears = Math.floor(diffDays / 365);
+    return { text: `Active ${diffYears}y ago`, isRecent: false };
+  } catch {
+    return { text: dateString, isRecent: false };
+  }
+}
+
 function InfoPage() {
-  const { user: searchedUser } = Route.useSearch();
-  const profile = Route.useLoaderData();
+  const { profile, searchedUser } = Route.useLoaderData();
+  const searchParams = Route.useSearch();
   const navigate = useNavigate();
-  const isLoading = useRouterState({ select: (s) => s.isLoading });
+  const routerState = useRouterState();
+  const isLoading = routerState.isLoading;
 
-  const [inputVal, setInputVal] = useState(searchedUser || "");
+  const [inputVal, setInputVal] = useState(searchParams.user || "");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
-  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -296,8 +403,16 @@ function InfoPage() {
     });
   };
 
-  const formatDate = (isoString: string | null) => {
-    if (!isoString) return "Unknown";
+  const copyToClipboard = (text: string, id: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => {
+      setCopiedId(null);
+    }, 1500);
+  };
+
+  const formatDate = (isoString: string | null | undefined) => {
+    if (!isoString) return "N/A";
     try {
       return new Date(isoString).toLocaleDateString("en-US", {
         year: "numeric",
@@ -309,6 +424,9 @@ function InfoPage() {
     }
   };
 
+  const accountAge = profile ? calculateAccountAge(profile.joinedAt) : "";
+  const onlineStatus = profile ? formatRelativeTime(profile.lastOnlineIn) : null;
+
   return (
     <main className="mx-auto max-w-5xl px-4 py-10">
       <Link to="/" className="text-sm text-muted-foreground hover:underline">
@@ -318,7 +436,7 @@ function InfoPage() {
       <div className="mt-4 flex flex-col gap-2">
         <h1 className="text-3xl font-bold tracking-tight">Highrise User Lookup</h1>
         <p className="text-muted-foreground">
-          Enter any Highrise username to inspect player profile, equipped item pictures & IDs, feed posts, and created rooms.
+          Lookup detailed player stats, full avatar render, equipped items & IDs, feed posts, and created rooms.
         </p>
       </div>
 
@@ -366,7 +484,7 @@ function InfoPage() {
           <Loader2 className="h-10 w-10 animate-spin text-primary" />
           <p className="mt-4 text-base font-medium">Fetching details from Highrise...</p>
           <p className="text-xs text-muted-foreground mt-1">
-            Loading profile stats, equipped items, posts, and rooms
+            Loading profile stats, avatar, equipped items, posts, and rooms
           </p>
         </div>
       )}
@@ -388,38 +506,141 @@ function InfoPage() {
         <div className="mt-8 space-y-8">
           {/* Main Profile Header Card */}
           <Card className="overflow-hidden border bg-card shadow-sm">
-            <CardContent className="p-6">
-              <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
-                {/* Avatar */}
-                <div className="flex flex-col items-center sm:items-start shrink-0">
-                  <div className="relative flex h-32 w-32 items-center justify-center rounded-2xl border bg-muted/40 p-2 shadow-inner">
-                    {profile.avatarUrl ? (
-                      <img
-                        src={profile.avatarUrl}
-                        alt={profile.username}
-                        className="h-full w-full object-contain"
-                        loading="lazy"
-                      />
-                    ) : (
-                      <User className="h-14 w-14 text-muted-foreground" />
-                    )}
-                  </div>
-                  {profile.crew && (
-                    <Badge variant="outline" className="mt-3 gap-1 text-xs">
-                      <Shield className="h-3 w-3 text-primary" />
-                      {profile.crew.name}
+            {/* Active Room Banner if in a room */}
+            {profile.activeRoom && (
+              <div className="bg-emerald-500/15 border-b border-emerald-500/30 px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-medium">
+                  <span className="relative flex h-2.5 w-2.5">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                  </span>
+                  <span>
+                    Currently in Room: <strong>{profile.activeRoom.roomName || profile.activeRoom.roomId}</strong>
+                  </span>
+                  {profile.activeRoom.numConnected !== null && profile.activeRoom.numConnected !== undefined && (
+                    <Badge variant="secondary" className="text-[10px] py-0 px-1.5 h-4">
+                      {profile.activeRoom.numConnected} online
                     </Badge>
                   )}
                 </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => copyToClipboard(profile.activeRoom!.roomId, "active-room")}
+                    className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+                  >
+                    {copiedId === "active-room" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedId === "active-room" ? "Copied" : "Copy Room ID"}</span>
+                  </button>
+                  <a
+                    href={`https://highrise.game/room/${profile.activeRoom.roomId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 hover:underline"
+                  >
+                    <span>Join</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              </div>
+            )}
 
-                {/* Info & Stats */}
+            <CardContent className="p-6">
+              <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+                {/* Left Side: Avatar Showcase (Icon + Full Avatar) */}
+                <div className="flex flex-col items-center shrink-0 gap-3">
+                  {/* Avatar Box with Full Render */}
+                  <div className="relative group flex h-52 w-44 items-center justify-center rounded-2xl border bg-gradient-to-b from-muted/50 to-muted/20 p-2 shadow-inner overflow-hidden">
+                    {profile.avatarUrl ? (
+                      <img
+                        src={profile.avatarUrl}
+                        alt={`${profile.username} Avatar`}
+                        className="h-full w-full object-contain filter drop-shadow-md transition-transform duration-300 group-hover:scale-105"
+                        loading="lazy"
+                      />
+                    ) : profile.iconUrl ? (
+                      <img
+                        src={profile.iconUrl}
+                        alt={profile.username}
+                        className="h-28 w-28 object-contain rounded-full"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <User className="h-16 w-16 text-muted-foreground" />
+                    )}
+
+                    {/* Online status indicator badge */}
+                    {onlineStatus && (
+                      <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded-full bg-background/90 px-2 py-0.5 text-[10px] font-medium border shadow-xs">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            onlineStatus.isRecent ? "bg-emerald-500 animate-pulse" : "bg-zinc-400"
+                          }`}
+                        />
+                        <span>{onlineStatus.text}</span>
+                      </div>
+                    )}
+
+                    {/* View full avatar button overlay */}
+                    {profile.avatarUrl && (
+                      <a
+                        href={profile.avatarUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="absolute bottom-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity rounded-md bg-background/90 border p-1.5 text-xs shadow-xs hover:bg-muted"
+                        title="View Full Resolution Avatar"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 text-foreground" />
+                      </a>
+                    )}
+                  </div>
+
+                  {/* Badges strip (Crew, Designer, Voice) */}
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-[200px]">
+                    {profile.crew && (
+                      <Badge variant="outline" className="gap-1 text-xs">
+                        <Shield className="h-3 w-3 text-primary" />
+                        {profile.crew.name}
+                      </Badge>
+                    )}
+
+                    {profile.voiceEnabled && (
+                      <Badge variant="secondary" className="gap-1 text-xs bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20">
+                        <Mic className="h-3 w-3" />
+                        Voice Chat
+                      </Badge>
+                    )}
+
+                    {profile.isDesigner && (
+                      <Badge variant="secondary" className="gap-1 text-xs bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20">
+                        <Sparkles className="h-3 w-3" />
+                        Designer
+                      </Badge>
+                    )}
+
+                    {profile.badge && (
+                      <Badge variant="outline" className="text-xs">
+                        {profile.badge}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Side: Info & Stats */}
                 <div className="flex-1 space-y-4 min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-2xl font-bold text-foreground">
-                        {profile.username}
-                      </h2>
-                      <div className="mt-1 flex items-center gap-2">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-2xl font-bold text-foreground">
+                          {profile.username}
+                        </h2>
+                        {profile.countryCode && (
+                          <span className="text-sm uppercase font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                            {profile.countryCode}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs text-muted-foreground">
                           ID: {profile.userId}
                         </span>
@@ -443,16 +664,46 @@ function InfoPage() {
                       </div>
                     </div>
 
-                    <a
-                      href={`https://highrise.game/profile/${profile.username}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-lg border bg-secondary/60 px-3 py-1.5 text-xs font-medium text-secondary-foreground transition-colors hover:bg-secondary"
-                    >
-                      <span>Highrise Profile</span>
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={`https://highrise.game/profile/${profile.username}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border bg-secondary/60 px-3 py-1.5 text-xs font-medium text-secondary-foreground transition-colors hover:bg-secondary"
+                      >
+                        <span>Highrise Profile</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
                   </div>
+
+                  {/* Discord ID Banner if connected */}
+                  {profile.discordId && (
+                    <div className="flex items-center justify-between rounded-lg border border-[#5865F2]/30 bg-[#5865F2]/10 px-3 py-2 text-xs text-foreground">
+                      <div className="flex items-center gap-2 font-medium">
+                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#5865F2] text-white text-[10px] font-bold">
+                          D
+                        </span>
+                        <span>Discord ID: <span className="font-mono">{profile.discordId}</span></span>
+                      </div>
+                      <button
+                        onClick={() => copyToClipboard(profile.discordId!, "discord-id")}
+                        className="inline-flex items-center gap-1 rounded border border-[#5865F2]/30 bg-background/80 px-2 py-0.5 text-xs font-medium hover:bg-background"
+                      >
+                        {copiedId === "discord-id" ? (
+                          <>
+                            <Check className="h-3 w-3 text-green-500" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            <span>Copy Discord ID</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
 
                   {/* Bio */}
                   {profile.bio && (
@@ -482,10 +733,15 @@ function InfoPage() {
                       </p>
                     </div>
                     <div className="rounded-lg border bg-card/60 p-3 text-center">
-                      <p className="text-xs text-muted-foreground">Joined</p>
+                      <p className="text-xs text-muted-foreground">Joined / Age</p>
                       <p className="text-sm font-semibold text-foreground mt-1">
                         {formatDate(profile.joinedAt)}
                       </p>
+                      {accountAge && (
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          {accountAge} old
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -523,77 +779,77 @@ function InfoPage() {
 
               {profile.outfit.length === 0 ? (
                 <div className="rounded-xl border border-dashed p-8 text-center text-muted-foreground">
-                  No equipped items visible for this player.
+                  No equipped items found on this avatar.
                 </div>
               ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {profile.outfit.map((item, idx) => (
-                    <div
-                      key={`${item.itemId}-${idx}`}
-                      className="flex items-center gap-3 rounded-xl border bg-card p-3 transition-colors hover:border-primary/50"
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {profile.outfit.map((item) => (
+                    <Card
+                      key={item.itemId}
+                      className="group overflow-hidden border bg-card transition-all hover:shadow-md"
                     >
-                      {/* Item Image Thumbnail */}
-                      <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border bg-muted/30 p-1">
-                        <img
-                          src={item.imageUrl}
-                          alt={item.name}
-                          className="h-full w-full object-contain"
-                          loading="lazy"
-                          onError={(e) => {
-                            // If direct image fails to load, hide image tag
-                            (e.target as HTMLElement).style.display = "none";
-                          }}
-                        />
-                        <Sparkles className="absolute -z-10 h-5 w-5 text-muted-foreground/30" />
-                      </div>
-
-                      {/* Item Details */}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-semibold text-foreground truncate text-sm">
-                            {item.name || item.itemId}
-                          </span>
-                          {item.rarity && item.rarity !== "common" && (
-                            <Badge variant="secondary" className="text-[10px] capitalize px-1.5 py-0">
-                              {item.rarity}
-                            </Badge>
-                          )}
-                          {item.category && (
-                            <Badge variant="outline" className="text-[10px] text-muted-foreground px-1.5 py-0">
-                              {item.category}
-                            </Badge>
-                          )}
+                      <CardContent className="p-4 flex items-center gap-3">
+                        {/* Highrise item thumbnail image */}
+                        <div className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border bg-muted/40 p-1 group-hover:scale-105 transition-transform">
+                          <img
+                            src={item.imageUrl}
+                            alt={item.name}
+                            className="h-full w-full object-contain"
+                            loading="lazy"
+                            onError={(e) => {
+                              // If image fails to load, replace with fallback
+                              (e.target as HTMLElement).style.display = "none";
+                            }}
+                          />
                         </div>
-                        <p className="font-mono text-xs text-muted-foreground truncate mt-1 select-all">
-                          {item.itemId}
-                        </p>
-                      </div>
 
-                      {/* Copy Button */}
-                      <button
-                        onClick={() => copyToClipboard(item.itemId, `item-${idx}`)}
-                        className="shrink-0 rounded-lg border bg-muted/40 p-2 text-xs font-medium transition-colors hover:bg-muted"
-                        title="Copy Item ID"
-                      >
-                        {copiedId === `item-${idx}` ? (
-                          <Check className="h-4 w-4 text-green-500" />
-                        ) : (
-                          <Copy className="h-4 w-4 text-muted-foreground" />
-                        )}
-                      </button>
-                    </div>
+                        {/* Item Details */}
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-semibold text-sm truncate text-foreground">
+                              {item.name}
+                            </span>
+                            <Badge variant="outline" className="text-[10px] capitalize shrink-0 py-0 px-1.5 h-4">
+                              {item.rarity || "Common"}
+                            </Badge>
+                          </div>
+
+                          {item.category && (
+                            <p className="text-xs text-muted-foreground capitalize">
+                              {item.category}
+                            </p>
+                          )}
+
+                          {/* Item ID with 1-click copy */}
+                          <div className="pt-1 flex items-center gap-1.5">
+                            <button
+                              onClick={() => copyToClipboard(item.itemId, item.itemId)}
+                              className="group/btn flex items-center gap-1 font-mono text-xs text-muted-foreground hover:text-foreground transition-colors"
+                              title="Click to copy Item ID"
+                            >
+                              <span className="truncate max-w-[170px]">{item.itemId}</span>
+                              {copiedId === item.itemId ? (
+                                <Check className="h-3 w-3 text-green-500 shrink-0" />
+                              ) : (
+                                <Copy className="h-3 w-3 opacity-60 group-hover/btn:opacity-100 shrink-0" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
                   ))}
                 </div>
               )}
             </TabsContent>
 
-            {/* TAB 2: POSTS */}
+            {/* TAB 2: POSTS (MEDIA + TEXT-ONLY POSTS) */}
             <TabsContent value="posts" className="mt-6 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-lg font-bold tracking-tight">Recent Posts</h3>
                   <p className="text-sm text-muted-foreground">
-                    Public newsfeed posts, photos, and captions shared by {profile.username}.
+                    Public newsfeed posts, text updates, photos, and captions shared by {profile.username}.
                   </p>
                 </div>
               </div>
@@ -605,9 +861,14 @@ function InfoPage() {
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2">
                   {profile.posts.map((post) => (
-                    <Card key={post.postId} className="overflow-hidden border bg-card flex flex-col justify-between">
+                    <Card
+                      key={post.postId}
+                      className={`overflow-hidden border bg-card flex flex-col justify-between transition-shadow hover:shadow-md ${
+                        !post.mediaUrl ? "border-l-4 border-l-primary/60 bg-gradient-to-br from-primary/5 via-card to-card" : ""
+                      }`}
+                    >
                       {/* Media Header (Image or Video) */}
-                      {post.mediaUrl && (
+                      {post.mediaUrl ? (
                         <div className="relative aspect-square w-full overflow-hidden bg-black/5 border-b">
                           {post.mediaType === "video" ? (
                             <video
@@ -618,22 +879,39 @@ function InfoPage() {
                           ) : (
                             <img
                               src={post.mediaUrl}
-                              alt={post.caption || "Highrise post"}
+                              alt={post.text || "Highrise post"}
                               className="h-full w-full object-cover transition-transform hover:scale-105 duration-300"
                               loading="lazy"
                             />
                           )}
                         </div>
+                      ) : (
+                        /* Text Post Header Badge */
+                        <div className="p-4 pb-0 flex items-center justify-between">
+                          <Badge variant="secondary" className="gap-1 text-xs">
+                            <Quote className="h-3 w-3 text-primary" />
+                            <span>Text Post</span>
+                          </Badge>
+                          <span className="text-xs text-muted-foreground">{formatDate(post.createdAt)}</span>
+                        </div>
                       )}
 
                       <CardContent className="p-4 flex-1 flex flex-col justify-between space-y-3">
-                        {/* Caption / Text */}
-                        {post.caption ? (
-                          <p className="text-sm leading-relaxed text-foreground whitespace-pre-wrap">
-                            {post.caption}
-                          </p>
+                        {/* Caption / Text Body */}
+                        {post.text ? (
+                          <div className={!post.mediaUrl ? "py-2" : ""}>
+                            <p
+                              className={`leading-relaxed text-foreground whitespace-pre-wrap ${
+                                !post.mediaUrl
+                                  ? "text-base font-medium text-foreground/95"
+                                  : "text-sm"
+                              }`}
+                            >
+                              {post.text}
+                            </p>
+                          </div>
                         ) : !post.mediaUrl ? (
-                          <p className="text-sm italic text-muted-foreground">Post content</p>
+                          <p className="text-sm italic text-muted-foreground py-2">No text content</p>
                         ) : null}
 
                         {/* Post Footer & Meta */}
@@ -657,7 +935,7 @@ function InfoPage() {
                           </div>
 
                           <div className="flex items-center gap-2">
-                            <span>{formatDate(post.createdAt)}</span>
+                            {post.mediaUrl && <span>{formatDate(post.createdAt)}</span>}
                             <a
                               href={`https://highrise.game/post/${post.postId}`}
                               target="_blank"
@@ -682,7 +960,7 @@ function InfoPage() {
                 <div>
                   <h3 className="text-lg font-bold tracking-tight">Owned Rooms</h3>
                   <p className="text-sm text-muted-foreground">
-                    Rooms created or owned by {profile.username}.
+                    Public rooms created by {profile.username}. Click room ID to copy.
                   </p>
                 </div>
               </div>
@@ -696,7 +974,7 @@ function InfoPage() {
                   {profile.rooms.map((room) => (
                     <Card key={room.roomId} className="overflow-hidden border bg-card flex flex-col justify-between">
                       {room.thumbnailUrl && (
-                        <div className="aspect-video w-full overflow-hidden bg-muted/30 border-b">
+                        <div className="relative aspect-video w-full overflow-hidden bg-muted/40 border-b">
                           <img
                             src={room.thumbnailUrl}
                             alt={room.dispName}
@@ -706,51 +984,53 @@ function InfoPage() {
                         </div>
                       )}
 
-                      <CardContent className="p-4 space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <h4 className="font-bold text-base text-foreground">
+                      <CardContent className="p-4 flex-1 flex flex-col justify-between space-y-3">
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="font-semibold text-base text-foreground truncate">
                               {room.dispName}
                             </h4>
-                            {room.category && (
-                              <Badge variant="outline" className="mt-1 text-xs capitalize">
-                                {room.category}
+                            {room.numConnected > 0 ? (
+                              <Badge variant="default" className="text-[10px] bg-emerald-600 text-white shrink-0">
+                                {room.numConnected} Online
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-[10px] text-muted-foreground shrink-0">
+                                Empty
                               </Badge>
                             )}
                           </div>
 
-                          <Badge variant="secondary" className="gap-1 text-xs shrink-0">
-                            <Users className="h-3 w-3" />
-                            {room.numConnected} Online
-                          </Badge>
+                          {room.description && (
+                            <p className="text-xs text-muted-foreground line-clamp-2">
+                              {room.description}
+                            </p>
+                          )}
                         </div>
 
-                        {room.description && (
-                          <p className="text-xs text-muted-foreground line-clamp-2">
-                            {room.description}
-                          </p>
-                        )}
-
-                        <div className="pt-2 border-t flex items-center justify-between">
-                          <span className="font-mono text-xs text-muted-foreground truncate mr-2">
-                            ID: {room.roomId}
-                          </span>
+                        <div className="pt-2 border-t flex items-center justify-between text-xs">
                           <button
                             onClick={() => copyToClipboard(room.roomId, `room-${room.roomId}`)}
-                            className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium hover:bg-muted"
+                            className="flex items-center gap-1 font-mono text-muted-foreground hover:text-foreground transition-colors"
+                            title="Copy Room ID"
                           >
+                            <span className="truncate max-w-[140px]">ID: {room.roomId}</span>
                             {copiedId === `room-${room.roomId}` ? (
-                              <>
-                                <Check className="h-3 w-3 text-green-500" />
-                                <span className="text-green-500">Copied</span>
-                              </>
+                              <Check className="h-3 w-3 text-green-500" />
                             ) : (
-                              <>
-                                <Copy className="h-3 w-3 text-muted-foreground" />
-                                <span>Copy ID</span>
-                              </>
+                              <Copy className="h-3 w-3" />
                             )}
                           </button>
+
+                          <a
+                            href={`https://highrise.game/room/${room.roomId}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
+                          >
+                            <span>Open Room</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
                         </div>
                       </CardContent>
                     </Card>
@@ -759,17 +1039,6 @@ function InfoPage() {
               )}
             </TabsContent>
           </Tabs>
-        </div>
-      )}
-
-      {/* Empty State when no search yet */}
-      {!searchedUser && (
-        <div className="mt-12 rounded-2xl border border-dashed p-10 text-center">
-          <User className="mx-auto h-10 w-10 text-muted-foreground/60" />
-          <h3 className="mt-3 text-lg font-medium text-foreground">No player selected</h3>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Type a username above (like <span className="font-mono font-medium text-foreground">VECTOR000</span>) to view their profile, outfit pictures, feed posts, and rooms.
-          </p>
         </div>
       )}
 
