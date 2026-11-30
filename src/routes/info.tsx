@@ -32,6 +32,14 @@ import {
   Palette,
   Hash,
   Share2,
+  Crown,
+  Award,
+  Sliders,
+  Tag,
+  Activity,
+  Layers,
+  Info,
+  CheckCheck,
 } from "lucide-react";
 
 export type OutfitItem = {
@@ -89,7 +97,14 @@ export type HighriseUserProfile = {
   discordId: string | null;
   voiceEnabled: boolean;
   isDesigner: boolean;
-  badge: string | null;
+  isStaff: boolean;
+  hasCreatureClub: boolean;
+  hasNftAvatar: boolean;
+  bodyScale: string;
+  bodyScaleItemId: string | null;
+  colorPalettes: { skin?: string; eyes?: string } | null;
+  rarityCounts: { [key: string]: number };
+  badge: string | number | null;
   countryCode: string | null;
   activeRoom: ActiveRoomInfo | null;
   outfit: OutfitItem[];
@@ -301,7 +316,70 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
         }
       }
 
-      // Avatar & icon URLs
+            // Extract equipped avatar items for body scale and web3/creature badges
+      const equippedItems: any[] = Array.isArray(profile.equipped_avatar_items)
+        ? profile.equipped_avatar_items
+        : [];
+
+      const scaleItem = equippedItems.find(
+        (it: any) => typeof it?.item_id === "string" && it.item_id.startsWith("humanoid-size-")
+      );
+      const bodyScaleItemId = scaleItem?.item_id || null;
+      let bodyScale = "Standard Default";
+      if (bodyScaleItemId === "humanoid-size-taller2") bodyScale = "Tall 2 (Maximum)";
+      else if (bodyScaleItemId === "humanoid-size-taller") bodyScale = "Tall (Increased)";
+      else if (bodyScaleItemId === "humanoid-size-shorter") bodyScale = "Short (Compact)";
+      else if (bodyScaleItemId === "humanoid-size-shorter2") bodyScale = "Short 2 (Minimum)";
+
+      // Determine roles
+      const rawBadge = profile.badge ?? apiUser.badge ?? null;
+      const isStaff =
+        rawBadge === 2 ||
+        rawBadge === "2" ||
+        String(profile.username).toLowerCase() === "highrise" ||
+        String(profile.username).toLowerCase() === "highrisesupport";
+      const isDesigner = Boolean(profile.is_designer || apiUser.is_designer);
+
+      const hasNftAvatar = equippedItems.some((it: any) => Boolean(it.nft_metadata || it.nfi_metadata));
+      const hasCreatureClub =
+        hasNftAvatar ||
+        equippedItems.some((it: any) => {
+          const id = String(it.item_id || "").toLowerCase();
+          return id.includes("hcc") || id.includes("creature");
+        }) ||
+        (Array.isArray(profile.outfit) &&
+          profile.outfit.some((it: any) => {
+            const id = String(it.item_id || "").toLowerCase();
+            return id.includes("hcc") || id.includes("creature");
+          }));
+
+      // Appearance Hex Palettes
+      let colorPalettes: { skin?: string; eyes?: string } | null = null;
+      if (Array.isArray(apiUser.outfit)) {
+        const skinItem = apiUser.outfit.find(
+          (it: any) => it.item_id === "nose-n_01" || it.item_id === "body-flesh"
+        );
+        const eyeItem = apiUser.outfit.find(
+          (it: any) => typeof it.item_id === "string" && it.item_id.startsWith("eye-")
+        );
+        const skinHex = skinItem?.colors?.palettes?.[0]?.[0] || null;
+        const eyeHex = eyeItem?.colors?.palettes?.[0]?.[0] || null;
+        if (skinHex || eyeHex) {
+          colorPalettes = {
+            skin: skinHex ? `#${skinHex}` : undefined,
+            eyes: eyeHex ? `#${eyeHex}` : undefined,
+          };
+        }
+      }
+
+      // Rarity counts
+      const rarityCounts: { [key: string]: number } = {};
+      outfit.forEach((item) => {
+        const r = (item.rarity || "common").toLowerCase().replace("_", "");
+        rarityCounts[r] = (rarityCounts[r] || 0) + 1;
+      });
+
+// Avatar & icon URLs
       const avatarUrl =
         apiUser.avatar_url ||
         (profile.avatar_key && profile.user_id
@@ -314,14 +392,15 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
           ? `https://cdn.highrisegame.com/user/${profile.user_id}/${profile.icon_key}`
           : null);
 
-      return {
+            return {
         userId: profile.user_id,
         username: profile.username,
         bio: profile.bio || "",
         joinedAt: apiUser.joined_at || profile.joined_at || null,
-        lastOnlineIn: profile.last_online_in !== undefined && profile.last_online_in !== null
-          ? profile.last_online_in
-          : (apiUser.last_online_in || null),
+        lastOnlineIn:
+          profile.last_online_in !== undefined && profile.last_online_in !== null
+            ? profile.last_online_in
+            : apiUser.last_online_in || null,
         numFollowers: profile.num_followers ?? apiUser.num_followers ?? 0,
         numFollowing: profile.num_following ?? apiUser.num_following ?? 0,
         numFriends: profile.num_friends ?? apiUser.num_friends ?? 0,
@@ -330,7 +409,14 @@ export const fetchHighriseProfile = createServerFn({ method: "GET" })
         iconUrl,
         discordId: apiUser.discord_id ? String(apiUser.discord_id) : null,
         voiceEnabled: Boolean(apiUser.voice_enabled),
-        isDesigner: Boolean(profile.is_designer),
+        isDesigner,
+        isStaff,
+        hasCreatureClub,
+        hasNftAvatar,
+        bodyScale,
+        bodyScaleItemId,
+        colorPalettes,
+        rarityCounts,
         badge: profile.badge || null,
         countryCode: apiUser.country_code || null,
         activeRoom,
@@ -461,6 +547,8 @@ function InfoPage() {
 
   const [inputVal, setInputVal] = useState(searchParams.user || "");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedAll, setCopiedAll] = useState(false);
+
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -472,7 +560,17 @@ function InfoPage() {
     });
   };
 
-  const copyToClipboard = (text: string, id: string) => {
+    const copyAllItemIds = () => {
+    if (!profile?.outfit?.length) return;
+    const ids = profile.outfit.map((i) => i.itemId).join(", ");
+    navigator.clipboard.writeText(ids);
+    setCopiedAll(true);
+    setTimeout(() => {
+      setCopiedAll(false);
+    }, 1500);
+  };
+
+const copyToClipboard = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
     setTimeout(() => {
@@ -494,6 +592,8 @@ function InfoPage() {
   };
 
   const accountAge = profile ? calculateAccountAge(profile.joinedAt) : "";
+  const isVeteran = profile?.joinedAt ? (new Date().getFullYear() - new Date(profile.joinedAt).getFullYear()) >= 4 : false;
+
   const onlineStatus = profile
     ? parseHighriseLastOnline(profile.lastOnlineIn, Boolean(profile.activeRoom))
     : null;
@@ -669,46 +769,17 @@ function InfoPage() {
                     )}
                   </div>
 
-                  {/* Badges strip (Crew, Designer, Voice) */}
+                  {/* Quick status under avatar */}
                   <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-[200px]">
                     {profile.crew && (
-                      <Badge variant="outline" className="gap-1 text-xs">
-                        <Shield className="h-3 w-3 text-primary" />
-                        {profile.crew.name}
+                      <Badge variant="outline" className="gap-1 text-xs max-w-[190px] truncate" title={`Crew: ${profile.crew.name}`}>
+                        <Shield className="h-3 w-3 text-primary shrink-0" />
+                        <span className="truncate">{profile.crew.name}</span>
                       </Badge>
                     )}
-
-                    {/* Voice Chat (+18 Age Verification) */}
-                    {profile.voiceEnabled ? (
-                      <Badge
-                        variant="secondary"
-                        className="gap-1.5 text-xs bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 font-medium"
-                        title="Voice Chat Enabled (Age Verified 18+)"
-                      >
-                        <Mic className="h-3 w-3" />
-                        <span>Voice (+18 Verified)</span>
-                      </Badge>
-                    ) : (
-                      <Badge
-                        variant="outline"
-                        className="gap-1.5 text-xs text-muted-foreground/70 border-dashed"
-                        title="Voice Chat Disabled (Not Age Verified / Under 18)"
-                      >
-                        <MicOff className="h-3 w-3" />
-                        <span>No Voice (Not 18+)</span>
-                      </Badge>
-                    )}
-
-                    {profile.isDesigner && (
-                      <Badge variant="secondary" className="gap-1 text-xs bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20">
-                        <Sparkles className="h-3 w-3" />
-                        Designer
-                      </Badge>
-                    )}
-
-                    {profile.badge && (
-                      <Badge variant="outline" className="text-xs">
-                        {profile.badge}
+                    {profile.bodyScale && profile.bodyScale !== "Standard Default" && (
+                      <Badge variant="secondary" className="gap-1 text-[11px] bg-muted/60 text-muted-foreground border">
+                        <span>🧍 {profile.bodyScale}</span>
                       </Badge>
                     )}
                   </div>
@@ -726,6 +797,70 @@ function InfoPage() {
                           <span className="text-sm uppercase font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
                             {profile.countryCode}
                           </span>
+                        )}
+                      </div>
+
+                      {/* Prominent Role & Rank Badges */}
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {profile.isStaff && (
+                          <Badge className="gap-1 bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold shadow-xs">
+                            <Crown className="h-3.5 w-3.5" />
+                            <span>Highrise Staff</span>
+                          </Badge>
+                        )}
+
+                        {profile.isDesigner && (
+                          <a
+                            href={`https://highrise.game/catalog/designer-profile/${profile.username}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center"
+                          >
+                            <Badge className="gap-1 bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/30 text-xs font-semibold hover:bg-purple-500/25 transition-colors cursor-pointer">
+                              <Sparkles className="h-3.5 w-3.5" />
+                              <span>Official Designer ↗</span>
+                            </Badge>
+                          </a>
+                        )}
+
+                        {profile.hasCreatureClub && (
+                          <Badge className="gap-1 bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30 text-xs font-semibold">
+                            <Tag className="h-3.5 w-3.5" />
+                            <span>Creature Club</span>
+                          </Badge>
+                        )}
+
+                        {profile.voiceEnabled ? (
+                          <Badge
+                            className="gap-1 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-xs font-medium"
+                            title="Voice Chat Enabled (Age Verified 18+)"
+                          >
+                            <Mic className="h-3.5 w-3.5" />
+                            <span>Voice (18+)</span>
+                          </Badge>
+                        ) : (
+                          <Badge
+                            variant="outline"
+                            className="gap-1 text-xs text-muted-foreground/70 border-dashed"
+                            title="Voice Chat Disabled"
+                          >
+                            <MicOff className="h-3.5 w-3.5" />
+                            <span>No Voice</span>
+                          </Badge>
+                        )}
+
+                        {isVeteran && (
+                          <Badge className="gap-1 bg-yellow-500/15 text-yellow-600 dark:text-yellow-400 border border-yellow-500/30 text-xs font-medium">
+                            <Award className="h-3.5 w-3.5" />
+                            <span>Veteran (OG)</span>
+                          </Badge>
+                        )}
+
+                        {!profile.isStaff && !profile.isDesigner && !profile.hasCreatureClub && (
+                          <Badge variant="outline" className="gap-1 text-xs text-muted-foreground">
+                            <User className="h-3.5 w-3.5" />
+                            <span>Player</span>
+                          </Badge>
                         )}
                       </div>
 
@@ -855,23 +990,67 @@ function InfoPage() {
 
           {/* Tabs for Outfit Items / Posts / Rooms */}
           <Tabs defaultValue="outfit" className="w-full">
-            <TabsList className="grid w-full grid-cols-3 h-12">
-              <TabsTrigger value="outfit" className="gap-2 text-sm font-medium">
+            <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 h-auto p-1 gap-1 bg-muted/60">
+              <TabsTrigger value="outfit" className="gap-2 py-2.5 text-xs sm:text-sm font-medium">
                 <Shirt className="h-4 w-4" />
                 <span>Outfit ({profile.outfit.length})</span>
               </TabsTrigger>
-              <TabsTrigger value="posts" className="gap-2 text-sm font-medium">
+              <TabsTrigger value="rooms" className="gap-2 py-2.5 text-xs sm:text-sm font-medium">
+                <DoorOpen className="h-4 w-4" />
+                <span>Rooms ({profile.rooms.length})</span>
+              </TabsTrigger>
+              <TabsTrigger value="posts" className="gap-2 py-2.5 text-xs sm:text-sm font-medium">
                 <ImageIcon className="h-4 w-4" />
                 <span>Posts ({profile.posts.length})</span>
               </TabsTrigger>
-              <TabsTrigger value="rooms" className="gap-2 text-sm font-medium">
-                <DoorOpen className="h-4 w-4" />
-                <span>Rooms ({profile.rooms.length})</span>
+              <TabsTrigger value="specs" className="gap-2 py-2.5 text-xs sm:text-sm font-medium">
+                <Sliders className="h-4 w-4" />
+                <span>Specs & Details</span>
               </TabsTrigger>
             </TabsList>
 
             {/* TAB 1: OUTFIT ITEMS WITH IMAGES */}
             <TabsContent value="outfit" className="mt-6 space-y-4">
+
+              {/* Outfit Overview Banner */}
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-lg border bg-card/60 p-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-muted-foreground mr-1">
+                    Equipped:
+                  </span>
+                  <Badge variant="secondary" className="gap-1 text-xs">
+                    <span>🧍 {profile.bodyScale}</span>
+                  </Badge>
+                  {Object.entries(profile.rarityCounts || {}).map(([rarity, count]) => (
+                    <Badge
+                      key={rarity}
+                      variant="outline"
+                      className="text-xs uppercase font-mono tracking-wider"
+                    >
+                      {count} {rarity}
+                    </Badge>
+                  ))}
+                </div>
+
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={copyAllItemIds}
+                  className="gap-1.5 text-xs w-full sm:w-auto"
+                >
+                  {copiedAll ? (
+                    <>
+                      <CheckCheck className="h-3.5 w-3.5 text-green-500" />
+                      <span className="text-green-500 font-medium">Copied All Item IDs!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span>Copy All Item IDs</span>
+                    </>
+                  )}
+                </Button>
+              </div>
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-lg font-bold tracking-tight">Equipped Items</h3>
@@ -1181,7 +1360,212 @@ function InfoPage() {
                 </div>
               )}
             </TabsContent>
-          </Tabs>
+          
+            {/* Tab 4: Account Specs & Deep Details */}
+            <TabsContent value="specs" className="mt-6 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Card 1: Role & Privileges */}
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Crown className="h-4 w-4 text-amber-500" />
+                      <span>Role & Privileges</span>
+                    </CardTitle>
+                    <CardDescription>
+                      Official ranks, moderation, and verification status in Highrise
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-2.5 text-sm">
+                    <div className="flex items-center justify-between py-1 border-b">
+                      <span className="text-muted-foreground">Account Standing</span>
+                      <span className="font-medium text-foreground">
+                        {profile.isStaff
+                          ? "👑 Highrise Staff"
+                          : profile.isDesigner
+                          ? "✨ Official Designer"
+                          : profile.hasCreatureClub
+                          ? "👾 Creature Club Member"
+                          : "Standard Player"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1 border-b">
+                      <span className="text-muted-foreground">Voice Chat (18+)</span>
+                      <span className="font-medium text-foreground">
+                        {profile.voiceEnabled ? "Verified (+18 ID Pass)" : "Disabled / Unverified"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1 border-b">
+                      <span className="text-muted-foreground">Designer Profile</span>
+                      <span className="font-medium text-foreground">
+                        {profile.isDesigner ? "Enabled (Has Catalog Store)" : "None"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1">
+                      <span className="text-muted-foreground">Crew Affiliation</span>
+                      <span className="font-medium text-foreground">
+                        {profile.crew ? profile.crew.name : "Independent (No Crew)"}
+                      </span>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                {/* Card 2: Body & Scale */}
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Activity className="h-4 w-4 text-blue-500" />
+                      <span>Body Scale & Dimensions</span>
+                    </CardTitle>
+                    <CardDescription>
+                      Avatar skeleton scaling and character dimensions
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-2.5 text-sm">
+                    <div className="flex items-center justify-between py-1 border-b">
+                      <span className="text-muted-foreground">Height Scale</span>
+                      <span className="font-medium text-foreground">
+                        {profile.bodyScale}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1 border-b">
+                      <span className="text-muted-foreground">Humanoid Size Item</span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {profile.bodyScaleItemId || "None (Default Scale)"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1 border-b">
+                      <span className="text-muted-foreground">Total Outfit Items</span>
+                      <span className="font-medium text-foreground">
+                        {profile.outfit.length} pieces equipped
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1">
+                      <span className="text-muted-foreground">Web3 / NFT Items</span>
+                      <span className="font-medium text-foreground">
+                        {profile.hasCreatureClub ? "Creature / HCC Equipped" : "Standard Items"}
+                      </span>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                {/* Card 3: Color Palettes */}
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Palette className="h-4 w-4 text-pink-500" />
+                      <span>Appearance Color Codes</span>
+                    </CardTitle>
+                    <CardDescription>
+                      Hex color codes chosen for avatar features
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-2.5 text-sm">
+                    <div className="flex items-center justify-between py-1 border-b">
+                      <span className="text-muted-foreground">Skin Tone Hex</span>
+                      <div className="flex items-center gap-2">
+                        {profile.colorPalettes?.skin && (
+                          <span
+                            className="h-4 w-4 rounded-full border shadow-xs"
+                            style={{ backgroundColor: profile.colorPalettes.skin }}
+                          />
+                        )}
+                        <span className="font-mono text-xs">
+                          {profile.colorPalettes?.skin || "Default Flesh"}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between py-1 border-b">
+                      <span className="text-muted-foreground">Eye Color Hex</span>
+                      <div className="flex items-center gap-2">
+                        {profile.colorPalettes?.eyes && (
+                          <span
+                            className="h-4 w-4 rounded-full border shadow-xs"
+                            style={{ backgroundColor: profile.colorPalettes.eyes }}
+                          />
+                        )}
+                        <span className="font-mono text-xs">
+                          {profile.colorPalettes?.eyes || "Default"}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between py-1">
+                      <span className="text-muted-foreground">Active Room</span>
+                      <span className="font-medium text-foreground">
+                        {profile.activeRoom?.roomName || (profile.activeRoom ? "Active in a room" : "Not in a room")}
+                      </span>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                {/* Card 4: Identifiers & Timestamps */}
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base flex items-center gap-2">
+                      <Hash className="h-4 w-4 text-emerald-500" />
+                      <span>Identifiers & System Data</span>
+                    </CardTitle>
+                    <CardDescription>
+                      Unique database IDs and activity timestamps
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-2.5 text-sm">
+                    <div className="flex items-center justify-between py-1 border-b">
+                      <span className="text-muted-foreground">Highrise User ID</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {profile.userId}
+                        </span>
+                        <button
+                          onClick={() => copyToClipboard(profile.userId, "spec-user-id")}
+                          className="hover:text-foreground text-muted-foreground"
+                          title="Copy User ID"
+                        >
+                          {copiedId === "spec-user-id" ? (
+                            <Check className="h-3.5 w-3.5 text-green-500" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                    {profile.discordId && (
+                      <div className="flex items-center justify-between py-1 border-b">
+                        <span className="text-muted-foreground">Discord User ID</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {profile.discordId}
+                          </span>
+                          <button
+                            onClick={() => copyToClipboard(profile.discordId!, "spec-discord-id")}
+                            className="hover:text-foreground text-muted-foreground"
+                            title="Copy Discord ID"
+                          >
+                            {copiedId === "spec-discord-id" ? (
+                              <Check className="h-3.5 w-3.5 text-green-500" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between py-1 border-b">
+                      <span className="text-muted-foreground">Joined Highrise</span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {profile.joinedAt || "N/A"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1">
+                      <span className="text-muted-foreground">Country Code</span>
+                      <span className="font-mono text-xs font-bold uppercase">
+                        {profile.countryCode || "N/A"}
+                      </span>
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+            </TabsContent>
+</Tabs>
         </div>
       )}
 
