@@ -1,6 +1,8 @@
 /**
  * «وضع الاختيار» — تستعمله لوحات خارجية (مثل Botsys) لتختار رقصة/ايتم من هذا الموقع.
  *
+ * اختيار غرفة: /pick-room?pick=room&user=<اسم>&lock=1&return=<url>&state=<token>[&mode=popup] ← يرجع picked_id (معرّف الغرفة) + picked_name + picked_user
+ *
  * الطلب:  /emotes?pick=emote&return=<url>&state=<token>[&mode=popup]
  * الرد:   نافذة منبثقة → window.opener.postMessage({type:"highrise-ids:pick", kind, id, name, duration?, state}, origin)
  *         أو تنقّل    → <return>?picked_kind=…&picked_id=…&picked_name=…&picked_duration=…&state=…
@@ -11,7 +13,7 @@
  */
 import type { IdItem } from "@/components/IdTable";
 
-export type PickKind = "emote" | "item";
+export type PickKind = "emote" | "item" | "room";
 
 export type PickRequest = {
   kind: PickKind;
@@ -70,37 +72,42 @@ export function parsePickRequest(
   };
 }
 
-export function buildReturnUrl(req: PickRequest, item: IdItem): string {
+/** حقول إضافية تُرجَع مع الاختيار (مثل اسم صاحب الغرفة في وضع اختيار الغرفة). */
+export type PickExtra = Record<string, string>;
+
+export function buildReturnUrl(req: PickRequest, item: IdItem, extra?: PickExtra): string {
   const url = new URL(req.returnUrl);
   url.searchParams.set("picked_kind", req.kind);
   url.searchParams.set("picked_id", item.id);
   url.searchParams.set("picked_name", item.name);
   if (item.duration !== undefined) url.searchParams.set("picked_duration", String(item.duration));
+  for (const [k, v] of Object.entries(extra ?? {})) url.searchParams.set(`picked_${k}`, v);
   url.searchParams.set("state", req.state);
   return url.toString();
 }
 
-export function buildMessage(req: PickRequest, item: IdItem) {
+export function buildMessage(req: PickRequest, item: IdItem, extra?: PickExtra) {
   return {
     type: PICK_MESSAGE_TYPE,
     kind: req.kind,
     id: item.id,
     name: item.name,
     ...(item.duration === undefined ? {} : { duration: item.duration }),
+    ...(extra ?? {}),
     state: req.state,
   };
 }
 
 /** يرسل الاختيار: نافذة منبثقة إن أمكن، وإلا تنقّل عادي. */
-export function sendPick(req: PickRequest, item: IdItem): void {
+export function sendPick(req: PickRequest, item: IdItem, extra?: PickExtra): void {
   if (req.mode === "popup" && window.opener && !window.opener.closed) {
     try {
-      window.opener.postMessage(buildMessage(req, item), req.origin);
+      window.opener.postMessage(buildMessage(req, item, extra), req.origin);
       window.close();
       return;
     } catch {
       /* نرجع للتنقل */
     }
   }
-  window.location.assign(buildReturnUrl(req, item));
+  window.location.assign(buildReturnUrl(req, item, extra));
 }

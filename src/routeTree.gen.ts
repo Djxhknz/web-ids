@@ -11,8 +11,9 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as EmotesRouteImport } from './routes/emotes'
-import { Route as ItemsRouteImport } from './routes/items'
 import { Route as InfoRouteImport } from './routes/info'
+import { Route as ItemsRouteImport } from './routes/items'
+import { Route as PickRoomRouteImport } from './routes/pick-room'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -24,49 +25,58 @@ const EmotesRoute = EmotesRouteImport.update({
   path: '/emotes',
   getParentRoute: () => rootRouteImport,
 } as any)
+const InfoRoute = InfoRouteImport.update({
+  id: '/info',
+  path: '/info',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ItemsRoute = ItemsRouteImport.update({
   id: '/items',
   path: '/items',
   getParentRoute: () => rootRouteImport,
 } as any)
-const InfoRoute = InfoRouteImport.update({
-  id: '/info',
-  path: '/info',
+const PickRoomRoute = PickRoomRouteImport.update({
+  id: '/pick-room',
+  path: '/pick-room',
   getParentRoute: () => rootRouteImport,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/emotes': typeof EmotesRoute
-  '/items': typeof ItemsRoute
   '/info': typeof InfoRoute
+  '/items': typeof ItemsRoute
+  '/pick-room': typeof PickRoomRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/emotes': typeof EmotesRoute
-  '/items': typeof ItemsRoute
   '/info': typeof InfoRoute
+  '/items': typeof ItemsRoute
+  '/pick-room': typeof PickRoomRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/emotes': typeof EmotesRoute
-  '/items': typeof ItemsRoute
   '/info': typeof InfoRoute
+  '/items': typeof ItemsRoute
+  '/pick-room': typeof PickRoomRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/emotes' | '/items' | '/info'
+  fullPaths: '/' | '/emotes' | '/info' | '/items' | '/pick-room'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/emotes' | '/items' | '/info'
-  id: '__root__' | '/' | '/emotes' | '/items' | '/info'
+  to: '/' | '/emotes' | '/info' | '/items' | '/pick-room'
+  id: '__root__' | '/' | '/emotes' | '/info' | '/items' | '/pick-room'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   EmotesRoute: typeof EmotesRoute
-  ItemsRoute: typeof ItemsRoute
   InfoRoute: typeof InfoRoute
+  ItemsRoute: typeof ItemsRoute
+  PickRoomRoute: typeof PickRoomRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -85,6 +95,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof EmotesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/info': {
+      id: '/info'
+      path: '/info'
+      fullPath: '/info'
+      preLoaderRoute: typeof InfoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/items': {
       id: '/items'
       path: '/items'
@@ -92,11 +109,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ItemsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/info': {
-      id: '/info'
-      path: '/info'
-      fullPath: '/info'
-      preLoaderRoute: typeof InfoRouteImport
+    '/pick-room': {
+      id: '/pick-room'
+      path: '/pick-room'
+      fullPath: '/pick-room'
+      preLoaderRoute: typeof PickRoomRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -105,8 +122,9 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   EmotesRoute: EmotesRoute,
-  ItemsRoute: ItemsRoute,
   InfoRoute: InfoRoute,
+  ItemsRoute: ItemsRoute,
+  PickRoomRoute: PickRoomRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
