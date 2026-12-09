@@ -11,9 +11,11 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as EmotesRouteImport } from './routes/emotes'
+import { Route as EventsRouteImport } from './routes/events'
 import { Route as InfoRouteImport } from './routes/info'
 import { Route as ItemsRouteImport } from './routes/items'
 import { Route as PickRoomRouteImport } from './routes/pick-room'
+import { Route as ApiNewsRouteImport } from './routes/api.news'
 import { Route as ApiOutfitRouteImport } from './routes/api.outfit'
 
 const IndexRoute = IndexRouteImport.update({
@@ -24,6 +26,11 @@ const IndexRoute = IndexRouteImport.update({
 const EmotesRoute = EmotesRouteImport.update({
   id: '/emotes',
   path: '/emotes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EventsRoute = EventsRouteImport.update({
+  id: '/events',
+  path: '/events',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InfoRoute = InfoRouteImport.update({
@@ -41,6 +48,11 @@ const PickRoomRoute = PickRoomRouteImport.update({
   path: '/pick-room',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiNewsRoute = ApiNewsRouteImport.update({
+  id: '/api/news',
+  path: '/api/news',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiOutfitRoute = ApiOutfitRouteImport.update({
   id: '/api/outfit',
   path: '/api/outfit',
@@ -50,49 +62,75 @@ const ApiOutfitRoute = ApiOutfitRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/emotes': typeof EmotesRoute
+  '/events': typeof EventsRoute
   '/info': typeof InfoRoute
   '/items': typeof ItemsRoute
   '/pick-room': typeof PickRoomRoute
+  '/api/news': typeof ApiNewsRoute
   '/api/outfit': typeof ApiOutfitRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/emotes': typeof EmotesRoute
+  '/events': typeof EventsRoute
   '/info': typeof InfoRoute
   '/items': typeof ItemsRoute
   '/pick-room': typeof PickRoomRoute
+  '/api/news': typeof ApiNewsRoute
   '/api/outfit': typeof ApiOutfitRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/emotes': typeof EmotesRoute
+  '/events': typeof EventsRoute
   '/info': typeof InfoRoute
   '/items': typeof ItemsRoute
   '/pick-room': typeof PickRoomRoute
+  '/api/news': typeof ApiNewsRoute
   '/api/outfit': typeof ApiOutfitRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/emotes' | '/info' | '/items' | '/pick-room' | '/api/outfit'
+  fullPaths:
+    | '/'
+    | '/emotes'
+    | '/events'
+    | '/info'
+    | '/items'
+    | '/pick-room'
+    | '/api/news'
+    | '/api/outfit'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/emotes' | '/info' | '/items' | '/pick-room' | '/api/outfit'
+  to:
+    | '/'
+    | '/emotes'
+    | '/events'
+    | '/info'
+    | '/items'
+    | '/pick-room'
+    | '/api/news'
+    | '/api/outfit'
   id:
     | '__root__'
     | '/'
     | '/emotes'
+    | '/events'
     | '/info'
     | '/items'
     | '/pick-room'
+    | '/api/news'
     | '/api/outfit'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   EmotesRoute: typeof EmotesRoute
+  EventsRoute: typeof EventsRoute
   InfoRoute: typeof InfoRoute
   ItemsRoute: typeof ItemsRoute
   PickRoomRoute: typeof PickRoomRoute
+  ApiNewsRoute: typeof ApiNewsRoute
   ApiOutfitRoute: typeof ApiOutfitRoute
 }
 
@@ -110,6 +148,13 @@ declare module '@tanstack/react-router' {
       path: '/emotes'
       fullPath: '/emotes'
       preLoaderRoute: typeof EmotesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/events': {
+      id: '/events'
+      path: '/events'
+      fullPath: '/events'
+      preLoaderRoute: typeof EventsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/info': {
@@ -133,6 +178,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PickRoomRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/news': {
+      id: '/api/news'
+      path: '/api/news'
+      fullPath: '/api/news'
+      preLoaderRoute: typeof ApiNewsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/outfit': {
       id: '/api/outfit'
       path: '/api/outfit'
@@ -146,9 +198,11 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   EmotesRoute: EmotesRoute,
+  EventsRoute: EventsRoute,
   InfoRoute: InfoRoute,
   ItemsRoute: ItemsRoute,
   PickRoomRoute: PickRoomRoute,
+  ApiNewsRoute: ApiNewsRoute,
   ApiOutfitRoute: ApiOutfitRoute,
 }
 export const routeTree = rootRouteImport
