@@ -96,7 +96,7 @@ function Welcome() {
         <div>
           <h2 className="text-lg font-semibold">Events Guide</h2>
           <p className="text-sm text-muted-foreground">
-            How Highrise events work (Arabic guide) + the latest official Highrise news.
+            Featured events with community groups, how events work, and the latest official Highrise news.
           </p>
         </div>
       </Link>

@@ -1,0 +1,19 @@
+[
+  {
+    "slug": "let-it-snow",
+    "title": "Let It Snow",
+    "tagline": "Featured event",
+    "image": null,
+    "startsAt": null,
+    "endsAt": null,
+    "description": [
+      "Details for this event are coming soon."
+    ],
+    "groups": [
+      {
+        "username": "VECTOR000",
+        "note": "Group organizer — open the profile to chat and ask about joining."
+      }
+    ]
+  }
+]
