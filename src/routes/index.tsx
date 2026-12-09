@@ -87,19 +87,6 @@ function Welcome() {
           </span>
         </Link>
       </div>
-
-      <Link
-        to="/events"
-        className="mt-4 flex items-center gap-4 rounded-xl border bg-card p-5 transition-colors hover:border-primary hover:bg-accent"
-      >
-        <span className="text-3xl">🎉</span>
-        <div>
-          <h2 className="text-lg font-semibold">Events Guide</h2>
-          <p className="text-sm text-muted-foreground">
-            How Highrise events work (Arabic guide) + the latest official Highrise news.
-          </p>
-        </div>
-      </Link>
       {(emotes.isError || items.isError) && <p role="status" className="mt-4 text-sm text-muted-foreground">Latest lists unavailable. Showing the last available copies.</p>}
 
       <SiteFooter />
